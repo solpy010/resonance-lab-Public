@@ -78,15 +78,17 @@ jobs:
           ls -la "$EXE"
           (cd dist/public && sha256sum "RESONANCE_LAB_v${VER}_portable.exe" > SHA256SUMS.txt && cat SHA256SUMS.txt)
           node tools/release_notes.mjs "$VER" > notes.md
-          # Release 를 먼저 만들고(파일 없이) 그다음 파일을 올린다 — 올리기는 실패해도 몇 번 다시 시도
+          # 초안 Release 를 먼저 만들고 → 파일 올리기(실패 시 재시도) → 공개. 초안이라 '변경 불가 Release' 설정에서도 파일을 붙일 수 있다
+          NEW=0
           if gh release view "$TAG" > /dev/null 2>&1; then
             [ -n "$(gh release view "$TAG" --json body --jq .body)" ] || gh release edit "$TAG" --notes-file notes.md
           else
-            gh release create "$TAG" --target "$SHA" --title "RESONANCE LAB v${VER}" --notes-file notes.md
+            gh release create "$TAG" --draft --target "$SHA" --title "RESONANCE LAB v${VER}" --notes-file notes.md; NEW=1
           fi
           for i in 1 2 3 4 5; do
             gh release upload "$TAG" "$EXE" dist/public/SHA256SUMS.txt --clobber && break
             [ "$i" = 5 ] && { echo "::error::파일 올리기 실패"; exit 1; }
             echo "올리기 재시도 $i"; sleep $((i * 10))
           done
+          [ "$NEW" = 1 ] && gh release edit "$TAG" --draft=false
           gh release view "$TAG" --json url,assets --jq '.url, (.assets[] | "\(.name)  \(.size)")'
