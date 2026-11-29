@@ -14,6 +14,10 @@ on:
         required: true
 permissions:
   contents: write
+# 같은 태그로 두 번 눌러도 차례로 실행 (동시에 돌면 서로의 Release 를 지워 업로드가 404 로 실패함)
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 jobs:
   release:
     runs-on: windows-latest
@@ -39,6 +43,7 @@ jobs:
       - name: 태그와 VERSION 확인
         run: |
           VER="$(tr -d '\r\n' < VERSION)"
+          echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::태그는 v0.5.9 처럼 v숫자.숫자.숫자 형식이어야 합니다 (입력: $TAG)"; exit 1; }
           echo "태그 $TAG / VERSION $VER"
           [ "$TAG" = "v$VER" ] || { echo "::error::태그($TAG)와 VERSION(v$VER)이 다릅니다"; exit 1; }
           echo "VER=$VER" >> "$GITHUB_ENV"
@@ -73,9 +78,15 @@ jobs:
           ls -la "$EXE"
           (cd dist/public && sha256sum "RESONANCE_LAB_v${VER}_portable.exe" > SHA256SUMS.txt && cat SHA256SUMS.txt)
           node tools/release_notes.mjs "$VER" > notes.md
+          # Release 를 먼저 만들고(파일 없이) 그다음 파일을 올린다 — 올리기는 실패해도 몇 번 다시 시도
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "$EXE" dist/public/SHA256SUMS.txt --clobber
             [ -n "$(gh release view "$TAG" --json body --jq .body)" ] || gh release edit "$TAG" --notes-file notes.md
           else
-            gh release create "$TAG" "$EXE" dist/public/SHA256SUMS.txt --target "$SHA" --title "RESONANCE LAB v${VER}" --notes-file notes.md
+            gh release create "$TAG" --target "$SHA" --title "RESONANCE LAB v${VER}" --notes-file notes.md
           fi
+          for i in 1 2 3 4 5; do
+            gh release upload "$TAG" "$EXE" dist/public/SHA256SUMS.txt --clobber && break
+            [ "$i" = 5 ] && { echo "::error::파일 올리기 실패"; exit 1; }
+            echo "올리기 재시도 $i"; sleep $((i * 10))
+          done
+          gh release view "$TAG" --json url,assets --jq '.url, (.assets[] | "\(.name)  \(.size)")'
