@@ -65,6 +65,9 @@ const EXTRA = {
   gl_wave: { base: 's1_4', set: { wave: { gResp: 'glide' } } },                                                                         // 쓰윽 — 파장(crest)
   gl_surf: { base: 's1_5', set: { surface: { gResp: 'glide', gShape: 0.6 } } },                                                         // 쓰윽 — 면(박자)
   bm_many: { base: 's1_1', set: { beam: { placement: 'even', count: 24, brightVar: 0.7 } } },                                              // 조명 줄 수·밝기 편차
+  st_multi: { base: 's1_6', set: { line: { flowMode: 'multi', guideCount: 4 } } },                                                      // 가로지르기 가상 중심선 4개
+  st_free: { base: 's1_6', set: { line: { flowMode: 'free' } } },                                                                       // 가로지르기 자유 흐름
+  cw_surf: { base: 's1_5', common: { surface: { cwAmt: 0.7, cwPeriod: 2, cwDim: 0.3 } } },                                              // 색 흔들림
 };
 
 async function main() {
@@ -92,6 +95,7 @@ async function main() {
       l.id = 'T' + i;
       if (ex && ex.rhythm && l.type === 'rhythm') Object.assign(l.params, ex.rhythm);
       if (ex && ex.set && ex.set[l.type]) Object.assign(l.params, ex.set[l.type]);
+      if (ex && ex.common && ex.common[l.type]) Object.assign(l, ex.common[l.type]);
     });
     const P = app.normalize(p);
     const E = new RL.Engine(document.createElement('canvas'));

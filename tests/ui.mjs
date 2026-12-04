@@ -231,6 +231,26 @@ await step('조명: 새 레이어는 개수 자유·빠른 조절 맨 위, 예�
   return (old.placement === 'faces' && L.params.placement === 'even' && firstGroup === '빠른 조절' && document.querySelector('#inspector').textContent.includes('조명 줄 수')) || { old: old.placement, now: L.params.placement, heads };
 });
 
+await step('색 흔들림: 시간에 따라 색이 바뀌고, 같은 시각은 늘 같은 색', async () => {
+  const A = window.app, E = A.engine, R = window.RL;
+  window.confirm = () => true; A.newProject(); A.addLayer('surface');
+  const L = A.project.layers[A.project.layers.length - 1];
+  L.cwAmt = 0.8; L.cwPeriod = 2; L.cwDim = 0.2;
+  const Ls = E.layers.find((x) => x.id === L.id) || { def: L };
+  const c1 = E.evalLayer(Ls, 1).colors.join(), c2 = E.evalLayer(Ls, 4).colors.join(), c1b = E.evalLayer(Ls, 1).colors.join();
+  L.cwAmt = 0; L.cwDim = 0;
+  const off = E.evalLayer(Ls, 4).colors.join(), base = L.params.colors.join();
+  const hasGroup = R.layerCommonSchema.filter((s) => s.group === '색 흔들림').length === 5;
+  return (c1 !== c2 && c1 === c1b && off === base && hasGroup) || { c1, c2, c1b, off, base };
+});
+
+await step('가로지르기: 예전 씬은 하나의 흐름, 새 라인은 가상 중심선', async () => {
+  const A = window.app, R = window.RL;
+  const old = A.normalize({ layers: [{ id: 'a', type: 'line', params: { mode: 'streak' } }] }).layers[0].params;
+  const fresh = R.newLayer('line').params;
+  return (old.flowMode === 'classic' && fresh.flowMode === 'multi' && fresh.guideCount === 3) || { old: old.flowMode, fresh: fresh.flowMode };
+});
+
 await step('라인 제어점 너울: 박자마다 위·아래가 뒤집히고 그 사이는 부드럽게', async () => {
   const A = window.app;
   window.confirm = () => true; A.newProject();

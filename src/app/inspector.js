@@ -49,8 +49,15 @@ export const inspector = {
     }
     const dc = h('details', { class: 'grp', open: true }, h('summary', {}, '깊이·합성', h('small', { text: '2층' })));
     const bc = h('div', { class: 'body' });
-    for (const s of eng.layerCommonSchema) bc.append(this.paramRow(L, s, 'common'));
+    for (const s of eng.layerCommonSchema) if (s.group === '깊이·합성') bc.append(this.paramRow(L, s, 'common'));
     dc.append(bc); box.append(dc);
+    // 색 흔들림 — 색(단색·팔레트) 항목이 있는 레이어만
+    if (M.schema.some(s => s.type === 'color' || s.type === 'colors')) {
+      const wc = h('details', { class: 'grp', open: !!(L.cwAmt || L.cwDim) }, h('summary', {}, '색 흔들림', h('small', { text: '색이 저절로 바뀜' })));
+      const wb = h('div', { class: 'body' });
+      for (const s of eng.layerCommonSchema) if (s.group === '색 흔들림') wb.append(this.paramRow(L, s, 'common'));
+      wc.append(wb); box.append(wc);
+    }
     const dr = h('details', { class: 'grp', open: true }, h('summary', {}, '마커 반응', h('small', { text: '3층' })));
     const br = h('div', { class: 'body' });
     for (const s of eng.reactSchema) br.append(this.paramRow(L, s, 'react'));
@@ -161,6 +168,7 @@ export const inspector = {
   // visual-only params re-render immediately; simulation params re-simulate to the current frame when paused
   paramChanged(s, where) {
     this.needsRender = true;
+    this.engine.curDirty = true;                                   // 정지 중에도 바꾼 값이 바로 보이게
     const simGroups = ['회전', '형태', '움직임', '반응', '그리드', '스크래치', '흐름 면', '세로 면', '물리', '가로지르기', '오브젝트', '생성', '터짐'];
     if (!this.playing && (where === 'react' || (where === 'params' && simGroups.includes(s.group)) || (where === 'common' && s.id === 'speed'))) {
       clearTimeout(this._resimT);

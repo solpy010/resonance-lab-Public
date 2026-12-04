@@ -50,6 +50,12 @@ registry.modules.line = {
     // streak
     { id: 'from', when: (P) => P.mode === 'streak', label: '시작 면 (A~F / 랜덤)', type: 'text', default: 'A', group: '가로지르기', hint: '여러 개 쓰면 그중 무작위: 예) A,B  ·  "랜덤"은 모든 면' },
     { id: 'to', when: (P) => P.mode === 'streak', label: '끝 면 (A~F / 랜덤)', type: 'text', default: 'F', group: '가로지르기' },
+    { id: 'flowMode', when: (P) => P.mode === 'streak', label: '흐름 길', type: 'select', options: [['multi', '가상 중심선 여러 개'], ['free', '자유 흐름 (선마다 제 길)'], ['classic', '하나의 흐름 (예전)']], default: 'multi', group: '가로지르기', hint: '가상 중심선: 너울대는 보이지 않는 선 몇 개를 따라 흐름 · 자유: 선마다 따로 굽이침 · 예전: 시작·끝 높이와 휘어짐·물결로만' },
+    { id: 'guideCount', when: (P) => P.mode === 'streak' && P.flowMode === 'multi', label: '가상 중심선 수', type: 'range', min: 1, max: 16, step: 1, default: 3, group: '가로지르기', key: true, hint: '높이 범위 안에 고르게 놓이고, 선마다 하나를 골라 그 길을 따라 흐름' },
+    { id: 'guideSpread', when: (P) => P.mode === 'streak' && P.flowMode === 'multi', label: '중심선 주변 퍼짐', type: 'range', min: 0, max: 0.3, step: 0.002, default: 0.035, group: '가로지르기', key: true, hint: '0=중심선에 딱 붙어 흐름 (흐름 싱크를 올리면 더 모임)' },
+    { id: 'guideWave', when: (P) => P.mode === 'streak' && P.flowMode !== 'classic', label: '흐름 길 너울 크기', type: 'range', min: 0, max: 0.4, step: 0.002, default: 0.14, group: '가로지르기', key: true },
+    { id: 'guideFreq', when: (P) => P.mode === 'streak' && P.flowMode !== 'classic', label: '흐름 길 굽이 수', type: 'range', min: 0.1, max: 10, step: 0.05, default: 1.5, group: '가로지르기', key: true },
+    { id: 'guideSpeed', when: (P) => P.mode === 'streak' && P.flowMode !== 'classic', label: '흐름 길 움직임 속도', type: 'range', min: 0, max: 2, step: 0.01, default: 0.25, group: '가로지르기', key: true, hint: '너울 모양이 시간에 따라 바뀌는 빠르기 (0=고정된 길)' },
     { id: 'streakRate', when: (P) => P.mode === 'streak', label: '초당 발사', type: 'range', min: 0, max: 60, step: 0.1, default: 3, group: '가로지르기', key: true },
     { id: 'streakSpeed', when: (P) => P.mode === 'streak', label: '속도(화면 폭/초)', type: 'range', min: 0.02, max: 6, step: 0.01, default: 0.9, group: '가로지르기', key: true },
     { id: 'speedVar', when: (P) => P.mode === 'streak', label: '속도 편차', type: 'range', min: 0, max: 1, step: 0.01, default: 0.3, group: '가로지르기' },
@@ -57,8 +63,8 @@ registry.modules.line = {
     { id: 'yMin', when: (P) => P.mode === 'streak', label: '높이 범위 아래', type: 'range', min: 0, max: 1, step: 0.01, default: 0.15, group: '가로지르기' },
     { id: 'yMax', when: (P) => P.mode === 'streak', label: '높이 범위 위', type: 'range', min: 0, max: 1, step: 0.01, default: 0.85, group: '가로지르기' },
     { id: 'arc', when: (P) => P.mode === 'streak', label: '궤적 휘어짐', type: 'range', min: -0.6, max: 0.6, step: 0.005, default: 0.08, group: '가로지르기', key: true },
-    { id: 'wave', when: (P) => P.mode === 'streak', label: '궤적 물결', type: 'range', min: 0, max: 0.3, step: 0.002, default: 0.02, group: '가로지르기', key: true },
-    { id: 'waveFreq', when: (P) => P.mode === 'streak', label: '물결 수', type: 'range', min: 0.1, max: 20, step: 0.1, default: 3, group: '가로지르기' },
+    { id: 'wave', when: (P) => P.mode === 'streak' && P.flowMode === 'classic', label: '궤적 물결', type: 'range', min: 0, max: 0.3, step: 0.002, default: 0.02, group: '가로지르기', key: true },
+    { id: 'waveFreq', when: (P) => P.mode === 'streak' && P.flowMode === 'classic', label: '물결 수', type: 'range', min: 0.1, max: 20, step: 0.1, default: 3, group: '가로지르기' },
     { id: 'taper', when: (P) => P.mode === 'streak', label: '꼬리 페이드', type: 'range', min: 0, max: 3, step: 0.01, default: 1.2, group: '가로지르기' },
     { id: 'headGlow', when: (P) => P.mode === 'streak', label: '머리 광채', type: 'range', min: 0, max: 3, step: 0.01, default: 1, group: '가로지르기' },
     { id: 'finish', when: (P) => P.mode === 'streak', label: '도착 머리 페이드', type: 'range', min: 0, max: 1, step: 0.01, default: 0.5, group: '가로지르기', hint: '끝 면 랜덤 위치에 도달하면 광채 머리가 이만큼 부드럽게 페이드아웃되며 마무리(0=툭 꺼짐, 1=길게 사라짐)' },
@@ -97,6 +103,7 @@ registry.modules.line = {
   migrate(P, raw) {
     if (raw.eqStyle === undefined) P.eqStyle = 'dance';
     if (raw.join === undefined) P.join = P.mode === 'eq' ? 'legacy' : 'seamless';
+    if (raw.flowMode === undefined) P.flowMode = 'classic';
   },
   create(engine, L) {
     const gl = engine.gl;
@@ -124,7 +131,26 @@ registry.modules.line = {
         const v = (P.streakSpeed * (1 + (r() - 0.5) * 2 * P.speedVar)) * (1 - sync) + cen.v * sync;
         const ph = (r() * 6.283) * (1 - sync) + cen.ph * sync;
         const w = Math.max(0.05, 1 + (r() - 0.5) * 2 * (P.coreVar ?? 0));
-        this.streaks.push({ x0, x1, y0, y1, dir, span, trav: 0, len: P.streakLen * (0.7 + r() * 0.6), v, c: r(), ph, w, s: sNow || 1, arrived: false, fadeT: 0 });
+        // 흐름 길: 가상 중심선 번호·주변 위치 / 자유 흐름용 고유 굽이 (classic 은 쓰지 않음 — 예전과 같은 난수 순서 유지)
+        const fm = P.flowMode || 'classic', ex = fm === 'classic' ? null : { g: r(), off: r() - 0.5, fs: r(), fa: r(), seed: r() * 100 };
+        this.streaks.push({ x0, x1, y0, y1, dir, span, trav: 0, len: P.streakLen * (0.7 + r() * 0.6), v, c: r(), ph, w, s: sNow || 1, arrived: false, fadeT: 0, ex });
+      },
+      // 흐름 길 높이: 가상 중심선(여러 개) 또는 선마다 제 길 — 둘 다 x·시간의 부드러운 노이즈 곡선 (360° 이음새 없음)
+      flowY(P, s, xx, u) {
+        const A = engine.aspect, WR = !!engine.project.wrap, e = s.ex, T = this.time * (P.guideSpeed ?? 0.25);
+        const curve = (key, freq) => {
+          if (WR) { const th = xx * Math.PI * 2, R1 = freq * A / (Math.PI * 2) * 0.5; return webgl.noise.n3(Math.cos(th) * R1 + key, Math.sin(th) * R1, T); }
+          return webgl.noise.n2(xx * freq * A * 0.5 + key, T);
+        };
+        const lo = Math.min(P.yMin, P.yMax), hi = Math.max(P.yMin, P.yMax), arc = P.arc * Math.sin(Math.PI * u);
+        if (P.flowMode === 'free') {
+          // 선마다 제 높이에서 출발해 제 굽이로 흐름 (중심선 없음)
+          const base = s.y0 + (s.y1 - s.y0) * u, f = (P.guideFreq ?? 1.5) * (0.5 + e.fs);
+          return base + curve(e.seed, f) * (P.guideWave ?? 0.14) * (0.5 + e.fa) * 1.6 + arc;
+        }
+        const K = Math.max(1, Math.round(P.guideCount || 3)), k = Math.min(K - 1, Math.floor(e.g * K));
+        const baseK = lo + (hi - lo) * (k + 0.5) / K, sync = P.sync || 0;
+        return baseK + curve(k * 17.31 + 3.7, P.guideFreq ?? 1.5) * (P.guideWave ?? 0.14) * 1.6 + e.off * 2 * (P.guideSpread ?? 0.035) * (1 - sync * 0.85) + arc;
       },
       step(dt, t, evs, P) {
         this.time += dt; this.nt += dt * P.noiseSpeed;
@@ -355,7 +381,7 @@ registry.modules.line = {
             for (let k = 0; k <= segN; k++) {
               const d = tl + (hd - tl) * k / segN, u = d / span;
               let xx = s.x0 + s.dir * d; if (WR) xx -= Math.floor(xx);
-              const yy = s.y0 + (s.y1 - s.y0) * u + P.arc * Math.sin(Math.PI * u) + P.wave * Math.sin(xx * P.waveFreq * Math.PI * 2 * A / 3 + s.ph + this.time * 2);
+              const yy = s.ex ? this.flowY(P, s, xx, u) : s.y0 + (s.y1 - s.y0) * u + P.arc * Math.sin(Math.PI * u) + P.wave * Math.sin(xx * P.waveFreq * Math.PI * 2 * A / 3 + s.ph + this.time * 2);
               pts[k * 2] = xx; pts[k * 2 + 1] = yy;
               al[k] = Math.pow(k / segN, P.taper) * fadeMul;
             }

@@ -14,7 +14,60 @@ export const layerCommonSchema = [
   { id: 'depth', label: '깊이(원경 감쇠)', type: 'range', min: 0, max: 1, step: 0.01, group: '깊이·합성', key: true, hint: '0=근경, 1=원경. 원경일수록 배경색에 가까워지고 어두워짐' },
   { id: 'blur', label: '흐림(피사계 심도)', type: 'range', min: 0, max: 1, step: 0.01, group: '깊이·합성', key: true },
   { id: 'speed', label: '레이어 속도', type: 'range', min: 0, max: 4, step: 0.01, group: '깊이·합성', key: true },
+  // 색 흔들림 — 레이어의 모든 색(단색·팔레트)이 시간에 따라 저절로 바뀜. 레이어 시드로 정해져 다시 렌더해도 같음
+  { id: 'cwAmt', label: '색 바뀜 범위 (0 끔 ↔ 1 완전 다른 색)', type: 'range', min: 0, max: 1, step: 0.01, group: '색 흔들림', key: true, hint: '작으면 원래 색 근처에서만, 크면 색상환 반대편(완전 다른 색)까지' },
+  { id: 'cwPeriod', label: '바뀌는 주기(초)', type: 'range', min: 0.2, max: 30, step: 0.1, group: '색 흔들림', key: true, hint: '한 번 바뀌는 데 걸리는 대략의 시간' },
+  { id: 'cwMode', label: '바뀌는 방식', type: 'select', options: [['hue', '색상환 따라 (근처 ↔ 멀리)'], ['palette', '팔레트 색끼리 오가기']], group: '색 흔들림' },
+  { id: 'cwSync', label: '색마다 따로 ↔ 다 함께', type: 'range', min: 0, max: 1, step: 0.01, group: '색 흔들림', hint: '0=팔레트 색이 저마다 다르게 바뀜, 1=모두 같은 방향으로 함께' },
+  { id: 'cwDim', label: '밝기 디밍', type: 'range', min: 0, max: 1, step: 0.01, group: '색 흔들림', key: true, hint: '색이 어두워졌다 밝아졌다 함 (0=끔)' },
 ];
+
+// ---- 색 흔들림 계산 ----
+function rgb2hsl(r, g, b) {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (d < 1e-6) return [0, 0, l];
+  const sat = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+  let hh = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [hh / 6, sat, l];
+}
+function hsl2rgb(hh, sat, l) {
+  if (sat < 1e-6) return [l, l, l];
+  const q = l < 0.5 ? l * (1 + sat) : l + sat - l * sat, p = 2 * l - q;
+  const f = (t) => { t -= Math.floor(t); return t < 1 / 6 ? p + (q - p) * 6 * t : t < 0.5 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; };
+  return [f(hh + 1 / 3), f(hh), f(hh - 1 / 3)];
+}
+/** 레이어 색 흔들림: cur 의 color/colors 항목을 시각 t 기준으로 바꿈 */
+export function wiggleColors(M, cur, t, seed) {
+  const amt = cur._cwAmt || 0, dim = cur._cwDim || 0;
+  if (amt <= 0 && dim <= 0) return;
+  const per = Math.max(0.2, cur._cwPeriod || 4), sync = cur._cwSync || 0, tt = t / per, N = webgl.noise;
+  const so = (seed % 997) * 0.731;
+  const wob = (i, ch) => {                                    // -1..1 부드러운 흔들림 (색 번호 i, 채널 ch)
+    const own = N.n2(tt + so + i * 7.31 + ch * 31.7, so * 0.37 + ch * 3.3), all = N.n2(tt + so + ch * 31.7, 5.5 + ch * 3.3);
+    return Math.max(-1, Math.min(1, (own * (1 - sync) + all * sync) * 1.6));
+  };
+  const shift = (hex, i, pal) => {
+    let [r, g, b] = webgl.hexToRgb(hex);
+    if (amt > 0) {
+      if (cur._cwMode === 'palette' && pal && pal.length > 1) {
+        // 팔레트 색끼리: 위치가 팔레트 안을 천천히 돌아다님 — 범위가 크면 먼 색까지
+        const pos = ((i + wob(i, 0) * amt * pal.length) % pal.length + pal.length) % pal.length;
+        const a = webgl.hexToRgb(pal[Math.floor(pos)]), c = webgl.hexToRgb(pal[(Math.floor(pos) + 1) % pal.length]), f = pos - Math.floor(pos);
+        r = a[0] + (c[0] - a[0]) * f; g = a[1] + (c[1] - a[1]) * f; b = a[2] + (c[2] - a[2]) * f;
+      } else {
+        const [hh, sat, l] = rgb2hsl(r, g, b);
+        [r, g, b] = hsl2rgb(hh + wob(i, 0) * amt * 0.5, sat, l);   // 범위 1 = ±180° (반대색까지)
+      }
+    }
+    if (dim > 0) { const k = 1 - dim * (0.5 + 0.5 * wob(i, 1)); r *= k; g *= k; b *= k; }
+    return webgl.rgbToHex(r, g, b);
+  };
+  for (const sc of M.schema) {
+    const v = cur[sc.id];
+    if (sc.type === 'color' && typeof v === 'string') cur[sc.id] = shift(v, 101 + M.schema.indexOf(sc), null);
+    else if (sc.type === 'colors' && Array.isArray(v)) cur[sc.id] = v.map((c, i) => shift(c, i, v));
+  }
+}
 
 export const reactSchema = [
   { id: 'enabled', label: '마커에 반응', type: 'bool' },
@@ -47,6 +100,7 @@ export const newLayer = function (type, overrides) {
   return Object.assign({
     id: 'L' + Math.random().toString(36).slice(2, 8), type, name: M.label, enabled: true,
     blend: M.blend || 'over', opacity: 1, depth: 0, blur: 0, speed: 1,
+    cwAmt: 0, cwPeriod: 4, cwMode: 'hue', cwSync: 0, cwDim: 0,
     params, keys: {}, react: defaultReact(),
   }, overrides || {});
 };
@@ -288,6 +342,7 @@ export const Engine = class {
       const v = def[s.id];
       cur['_' + s.id] = (s.type === 'range' && def.keys && def.keys['_' + s.id]) ? evalKeys(def.keys['_' + s.id], t, v) : v;
     }
+    if (cur._cwAmt > 0 || cur._cwDim > 0) wiggleColors(M, cur, t, webgl.hashSeed(this.project.seed, def.id, 'cw') >>> 0);
     return cur;
   }
 
@@ -322,6 +377,8 @@ export const Engine = class {
     for (const k of ['accumA', 'accumB', 'out', 'tmp', 'b1', 'b1t', 'b2', 'b2t', 'b3', 'b3t']) webgl.setWrap(gl, this[k], W);
     let acc = this.accumA, nxt = this.accumB;
     webgl.clear(gl, acc);
+    // 정지 상태에서 값을 바꾸면(화면이 표시) 같은 시각으로 다시 계산 — 출력·재생에는 영향 없음
+    if (this.curDirty) { this.curDirty = false; const t = Math.max(0, this.frame - 1) / P.fps; for (const L of this.layers) if (L.cur) L.cur = this.evalLayer(L, t); }
     for (const L of this.layers) {
       if (L.needsReset) this.resetLayer(L);
       if (!L.def.enabled) continue;

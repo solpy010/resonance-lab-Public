@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- RESONANCE LAB v0.6.1 — Unlicense / 퍼블릭 도메인. 누구나 자유롭게 사용·수정·배포할 수 있습니다. https://unlicense.org
+<!-- RESONANCE LAB v0.6.2 — Unlicense / 퍼블릭 도메인. 누구나 자유롭게 사용·수정·배포할 수 있습니다. https://unlicense.org
      포함된 오픈소스는 각자의 라이선스를 따릅니다: mp4-muxer (MIT). 소스: src/ (ES 모듈), 빌드: build.mjs (Vite) -->
 <html lang="ko">
 <head>
@@ -1200,8 +1200,127 @@ var layerCommonSchema = [
 		step: .01,
 		group: "깊이·합성",
 		key: true
+	},
+	{
+		id: "cwAmt",
+		label: "색 바뀜 범위 (0 끔 ↔ 1 완전 다른 색)",
+		type: "range",
+		min: 0,
+		max: 1,
+		step: .01,
+		group: "색 흔들림",
+		key: true,
+		hint: "작으면 원래 색 근처에서만, 크면 색상환 반대편(완전 다른 색)까지"
+	},
+	{
+		id: "cwPeriod",
+		label: "바뀌는 주기(초)",
+		type: "range",
+		min: .2,
+		max: 30,
+		step: .1,
+		group: "색 흔들림",
+		key: true,
+		hint: "한 번 바뀌는 데 걸리는 대략의 시간"
+	},
+	{
+		id: "cwMode",
+		label: "바뀌는 방식",
+		type: "select",
+		options: [["hue", "색상환 따라 (근처 ↔ 멀리)"], ["palette", "팔레트 색끼리 오가기"]],
+		group: "색 흔들림"
+	},
+	{
+		id: "cwSync",
+		label: "색마다 따로 ↔ 다 함께",
+		type: "range",
+		min: 0,
+		max: 1,
+		step: .01,
+		group: "색 흔들림",
+		hint: "0=팔레트 색이 저마다 다르게 바뀜, 1=모두 같은 방향으로 함께"
+	},
+	{
+		id: "cwDim",
+		label: "밝기 디밍",
+		type: "range",
+		min: 0,
+		max: 1,
+		step: .01,
+		group: "색 흔들림",
+		key: true,
+		hint: "색이 어두워졌다 밝아졌다 함 (0=끔)"
 	}
 ];
+function rgb2hsl(r, g, b) {
+	const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+	if (d < 1e-6) return [
+		0,
+		0,
+		l
+	];
+	const sat = l > .5 ? d / (2 - mx - mn) : d / (mx + mn);
+	return [
+		(mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6,
+		sat,
+		l
+	];
+}
+function hsl2rgb(hh, sat, l) {
+	if (sat < 1e-6) return [
+		l,
+		l,
+		l
+	];
+	const q = l < .5 ? l * (1 + sat) : l + sat - l * sat, p = 2 * l - q;
+	const f = (t) => {
+		t -= Math.floor(t);
+		return t < 1 / 6 ? p + (q - p) * 6 * t : t < .5 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p;
+	};
+	return [
+		f(hh + 1 / 3),
+		f(hh),
+		f(hh - 1 / 3)
+	];
+}
+/** 레이어 색 흔들림: cur 의 color/colors 항목을 시각 t 기준으로 바꿈 */
+function wiggleColors(M, cur, t, seed) {
+	const amt = cur._cwAmt || 0, dim = cur._cwDim || 0;
+	if (amt <= 0 && dim <= 0) return;
+	const per = Math.max(.2, cur._cwPeriod || 4), sync = cur._cwSync || 0, tt = t / per, N = noise;
+	const so = seed % 997 * .731;
+	const wob = (i, ch) => {
+		const own = N.n2(tt + so + i * 7.31 + ch * 31.7, so * .37 + ch * 3.3), all = N.n2(tt + so + ch * 31.7, 5.5 + ch * 3.3);
+		return Math.max(-1, Math.min(1, (own * (1 - sync) + all * sync) * 1.6));
+	};
+	const shift = (hex, i, pal) => {
+		let [r, g, b] = hexToRgb(hex);
+		if (amt > 0) {
+			if (cur._cwMode === "palette" && pal && pal.length > 1) {
+				const pos = ((i + wob(i, 0) * amt * pal.length) % pal.length + pal.length) % pal.length;
+				const a = hexToRgb(pal[Math.floor(pos)]), c = hexToRgb(pal[(Math.floor(pos) + 1) % pal.length]), f = pos - Math.floor(pos);
+				r = a[0] + (c[0] - a[0]) * f;
+				g = a[1] + (c[1] - a[1]) * f;
+				b = a[2] + (c[2] - a[2]) * f;
+			} else {
+				const [hh, sat, l] = rgb2hsl(r, g, b);
+				[r, g, b] = hsl2rgb(hh + wob(i, 0) * amt * .5, sat, l);
+			}
+		}
+		if (dim > 0) {
+			const k = 1 - dim * (.5 + .5 * wob(i, 1));
+			r *= k;
+			g *= k;
+			b *= k;
+		}
+		return rgbToHex(r, g, b);
+	};
+	for (const sc of M.schema) {
+		const v = cur[sc.id];
+		if (sc.type === "color" && typeof v === "string") cur[sc.id] = shift(v, 101 + M.schema.indexOf(sc), null);
+		else if (sc.type === "colors" && Array.isArray(v)) cur[sc.id] = v.map((c, i) => shift(c, i, v));
+	}
+}
 var reactSchema = [
 	{
 		id: "enabled",
@@ -1329,6 +1448,11 @@ var newLayer = function(type, overrides) {
 		depth: 0,
 		blur: 0,
 		speed: 1,
+		cwAmt: 0,
+		cwPeriod: 4,
+		cwMode: "hue",
+		cwSync: 0,
+		cwDim: 0,
 		params,
 		keys: {},
 		react: defaultReact()
@@ -1606,6 +1730,7 @@ var Engine = class {
 			const v = def[s.id];
 			cur["_" + s.id] = s.type === "range" && def.keys && def.keys["_" + s.id] ? evalKeys(def.keys["_" + s.id], t, v) : v;
 		}
+		if (cur._cwAmt > 0 || cur._cwDim > 0) wiggleColors(M, cur, t, hashSeed(this.project.seed, def.id, "cw") >>> 0);
 		return cur;
 	}
 	stepFrame() {
@@ -1657,6 +1782,11 @@ var Engine = class {
 		]) setWrap(gl, this[k], W);
 		let acc = this.accumA, nxt = this.accumB;
 		clear(gl, acc);
+		if (this.curDirty) {
+			this.curDirty = false;
+			const t = Math.max(0, this.frame - 1) / P.fps;
+			for (const L of this.layers) if (L.cur) L.cur = this.evalLayer(L, t);
+		}
 		for (const L of this.layers) {
 			if (L.needsReset) this.resetLayer(L);
 			if (!L.def.enabled) continue;
@@ -5272,6 +5402,83 @@ modules.line = {
 			group: "가로지르기"
 		},
 		{
+			id: "flowMode",
+			when: (P) => P.mode === "streak",
+			label: "흐름 길",
+			type: "select",
+			options: [
+				["multi", "가상 중심선 여러 개"],
+				["free", "자유 흐름 (선마다 제 길)"],
+				["classic", "하나의 흐름 (예전)"]
+			],
+			default: "multi",
+			group: "가로지르기",
+			hint: "가상 중심선: 너울대는 보이지 않는 선 몇 개를 따라 흐름 · 자유: 선마다 따로 굽이침 · 예전: 시작·끝 높이와 휘어짐·물결로만"
+		},
+		{
+			id: "guideCount",
+			when: (P) => P.mode === "streak" && P.flowMode === "multi",
+			label: "가상 중심선 수",
+			type: "range",
+			min: 1,
+			max: 16,
+			step: 1,
+			default: 3,
+			group: "가로지르기",
+			key: true,
+			hint: "높이 범위 안에 고르게 놓이고, 선마다 하나를 골라 그 길을 따라 흐름"
+		},
+		{
+			id: "guideSpread",
+			when: (P) => P.mode === "streak" && P.flowMode === "multi",
+			label: "중심선 주변 퍼짐",
+			type: "range",
+			min: 0,
+			max: .3,
+			step: .002,
+			default: .035,
+			group: "가로지르기",
+			key: true,
+			hint: "0=중심선에 딱 붙어 흐름 (흐름 싱크를 올리면 더 모임)"
+		},
+		{
+			id: "guideWave",
+			when: (P) => P.mode === "streak" && P.flowMode !== "classic",
+			label: "흐름 길 너울 크기",
+			type: "range",
+			min: 0,
+			max: .4,
+			step: .002,
+			default: .14,
+			group: "가로지르기",
+			key: true
+		},
+		{
+			id: "guideFreq",
+			when: (P) => P.mode === "streak" && P.flowMode !== "classic",
+			label: "흐름 길 굽이 수",
+			type: "range",
+			min: .1,
+			max: 10,
+			step: .05,
+			default: 1.5,
+			group: "가로지르기",
+			key: true
+		},
+		{
+			id: "guideSpeed",
+			when: (P) => P.mode === "streak" && P.flowMode !== "classic",
+			label: "흐름 길 움직임 속도",
+			type: "range",
+			min: 0,
+			max: 2,
+			step: .01,
+			default: .25,
+			group: "가로지르기",
+			key: true,
+			hint: "너울 모양이 시간에 따라 바뀌는 빠르기 (0=고정된 길)"
+		},
+		{
 			id: "streakRate",
 			when: (P) => P.mode === "streak",
 			label: "초당 발사",
@@ -5354,7 +5561,7 @@ modules.line = {
 		},
 		{
 			id: "wave",
-			when: (P) => P.mode === "streak",
+			when: (P) => P.mode === "streak" && P.flowMode === "classic",
 			label: "궤적 물결",
 			type: "range",
 			min: 0,
@@ -5366,7 +5573,7 @@ modules.line = {
 		},
 		{
 			id: "waveFreq",
-			when: (P) => P.mode === "streak",
+			when: (P) => P.mode === "streak" && P.flowMode === "classic",
 			label: "물결 수",
 			type: "range",
 			min: .1,
@@ -5723,6 +5930,7 @@ modules.line = {
 	migrate(P, raw) {
 		if (raw.eqStyle === void 0) P.eqStyle = "dance";
 		if (raw.join === void 0) P.join = P.mode === "eq" ? "legacy" : "seamless";
+		if (raw.flowMode === void 0) P.flowMode = "classic";
 	},
 	create(engine, L) {
 		const gl = engine.gl;
@@ -5778,6 +5986,13 @@ modules.line = {
 				const v = P.streakSpeed * (1 + (r() - .5) * 2 * P.speedVar) * (1 - sync) + cen.v * sync;
 				const ph = r() * 6.283 * (1 - sync) + cen.ph * sync;
 				const w = Math.max(.05, 1 + (r() - .5) * 2 * (P.coreVar ?? 0));
+				const ex = (P.flowMode || "classic") === "classic" ? null : {
+					g: r(),
+					off: r() - .5,
+					fs: r(),
+					fa: r(),
+					seed: r() * 100
+				};
 				this.streaks.push({
 					x0,
 					x1,
@@ -5793,8 +6008,27 @@ modules.line = {
 					w,
 					s: sNow || 1,
 					arrived: false,
-					fadeT: 0
+					fadeT: 0,
+					ex
 				});
+			},
+			flowY(P, s, xx, u) {
+				const A = engine.aspect, WR = !!engine.project.wrap, e = s.ex, T = this.time * (P.guideSpeed ?? .25);
+				const curve = (key, freq) => {
+					if (WR) {
+						const th = xx * Math.PI * 2, R1 = freq * A / (Math.PI * 2) * .5;
+						return noise.n3(Math.cos(th) * R1 + key, Math.sin(th) * R1, T);
+					}
+					return noise.n2(xx * freq * A * .5 + key, T);
+				};
+				const lo = Math.min(P.yMin, P.yMax), hi = Math.max(P.yMin, P.yMax), arc = P.arc * Math.sin(Math.PI * u);
+				if (P.flowMode === "free") {
+					const base = s.y0 + (s.y1 - s.y0) * u, f = (P.guideFreq ?? 1.5) * (.5 + e.fs);
+					return base + curve(e.seed, f) * (P.guideWave ?? .14) * (.5 + e.fa) * 1.6 + arc;
+				}
+				const K = Math.max(1, Math.round(P.guideCount || 3)), k = Math.min(K - 1, Math.floor(e.g * K));
+				const baseK = lo + (hi - lo) * (k + .5) / K, sync = P.sync || 0;
+				return baseK + curve(k * 17.31 + 3.7, P.guideFreq ?? 1.5) * (P.guideWave ?? .14) * 1.6 + e.off * 2 * (P.guideSpread ?? .035) * (1 - sync * .85) + arc;
 			},
 			step(dt, t, evs, P) {
 				this.time += dt;
@@ -6103,7 +6337,7 @@ modules.line = {
 							const d = tl + (hd - tl) * k / segN, u = d / span;
 							let xx = s.x0 + s.dir * d;
 							if (WR) xx -= Math.floor(xx);
-							const yy = s.y0 + (s.y1 - s.y0) * u + P.arc * Math.sin(Math.PI * u) + P.wave * Math.sin(xx * P.waveFreq * Math.PI * 2 * A / 3 + s.ph + this.time * 2);
+							const yy = s.ex ? this.flowY(P, s, xx, u) : s.y0 + (s.y1 - s.y0) * u + P.arc * Math.sin(Math.PI * u) + P.wave * Math.sin(xx * P.waveFreq * Math.PI * 2 * A / 3 + s.ph + this.time * 2);
 							pts[k * 2] = xx;
 							pts[k * 2 + 1] = yy;
 							al[k] = Math.pow(k / segN, P.taper) * fadeMul;
@@ -17501,9 +17735,19 @@ var inspector = {
 			open: true
 		}, h("summary", {}, "깊이·합성", h("small", { text: "2층" })));
 		const bc = h("div", { class: "body" });
-		for (const s of layerCommonSchema) bc.append(this.paramRow(L, s, "common"));
+		for (const s of layerCommonSchema) if (s.group === "깊이·합성") bc.append(this.paramRow(L, s, "common"));
 		dc.append(bc);
 		box.append(dc);
+		if (M.schema.some((s) => s.type === "color" || s.type === "colors")) {
+			const wc = h("details", {
+				class: "grp",
+				open: !!(L.cwAmt || L.cwDim)
+			}, h("summary", {}, "색 흔들림", h("small", { text: "색이 저절로 바뀜" })));
+			const wb = h("div", { class: "body" });
+			for (const s of layerCommonSchema) if (s.group === "색 흔들림") wb.append(this.paramRow(L, s, "common"));
+			wc.append(wb);
+			box.append(wc);
+		}
 		const dr = h("details", {
 			class: "grp",
 			open: true
@@ -17715,6 +17959,7 @@ var inspector = {
 	},
 	paramChanged(s, where) {
 		this.needsRender = true;
+		this.engine.curDirty = true;
 		if (!this.playing && (where === "react" || where === "params" && [
 			"회전",
 			"형태",
@@ -19298,7 +19543,7 @@ var menus = {
 <p>표시 그룹의 체크박스로 심벌·노트·이펙트를 각각 켜고 끕니다. 심벌·노트·이펙트는 이미지(PNG)나 짧은 영상(MP4/WebM)으로 바꿀 수 있습니다 — 영상은 최대 48프레임 아틀라스로 변환되어 저장되며, 검은 배경은 '검정=투명'으로 처리됩니다.</p>
 <p>추천 조합: 아래에 <b>라인 → 비(rain)</b> 레이어(세로로 쏟아지는 네온선), 위에 리듬게임 레이어. 프리셋 '리듬게임 인게임'을 참고하세요.</p>
 <h4>오브젝트 유영 레이어</h4><p>오브젝트가 화면 하단 바깥에서 태어나 부력·중력·저항을 받아 위로 떠오르고, 마커마다 <b>터지는 비율</b>만큼(일부 ↔ 전체) 팡 터지며 사라집니다. 크기·편차·원근감·좌우 운동 폭/빈도·바람·회전·서로 부딪힘 조절. 기본은 징·북·장구·꽹과리·기타 라인아트이며 이미지/영상을 여러 개 첨부할 수 있습니다.</p>`],
-			about: ["RESONANCE LAB 정보", `<p><b>RESONANCE LAB v0.6.1</b> — 2027 베오그라드 엑스포 한국관 공연 영상용 AE 리소스 시뮬레이터.</p><p>독자 구현(clean-room). 결정론적 프레임 시계: 같은 프로젝트·Seed면 언제나 같은 프레임.</p><p>오픈소스: mp4-muxer (MIT)${this.native ? ", FFmpeg (LGPL/GPL, 데스크톱 번들)" : ""}.</p><p><b>라이센스: 퍼블릭 도메인 (Public Domain)</b> · 저작권을 포기하여 누구나 자유롭게 사용·수정·배포할 수 있습니다. (포함 오픈소스는 위 각 라이선스를 따릅니다.)</p>`]
+			about: ["RESONANCE LAB 정보", `<p><b>RESONANCE LAB v0.6.2</b> — 2027 베오그라드 엑스포 한국관 공연 영상용 AE 리소스 시뮬레이터.</p><p>독자 구현(clean-room). 결정론적 프레임 시계: 같은 프로젝트·Seed면 언제나 같은 프레임.</p><p>오픈소스: mp4-muxer (MIT)${this.native ? ", FFmpeg (LGPL/GPL, 데스크톱 번들)" : ""}.</p><p><b>라이센스: 퍼블릭 도메인 (Public Domain)</b> · 저작권을 포기하여 누구나 자유롭게 사용·수정·배포할 수 있습니다. (포함 오픈소스는 위 각 라이선스를 따릅니다.)</p>`]
 		}[which];
 		$("#helpTitle").textContent = T[0];
 		$("#helpBody").innerHTML = T[1];
@@ -20943,7 +21188,7 @@ body.resizing *{cursor:inherit!important}
 <body>
 <nav id="menubar"></nav>
 <header id="top">
-  <div class="brand"><span class="mark"></span><b>RESONANCE LAB</b><i id="ver">v0.6.1</i></div>
+  <div class="brand"><span class="mark"></span><b>RESONANCE LAB</b><i id="ver">v0.6.2</i></div>
   <input id="projName" class="name" spellcheck="false" title="프로젝트 이름(파일명에 사용)">
   <label class="fld">씬 프리셋<select id="preset"></select></label>
   <label class="fld">해상도<select id="size">
