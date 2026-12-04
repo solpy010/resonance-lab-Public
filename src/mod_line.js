@@ -11,7 +11,7 @@ registry.modules.line = {
   label: '라인', icon: '∿', blend: 'add',
   schema: [
     { id: 'mode', rerender: true, label: '방식', type: 'select', options: [['eq', '리듬선(진폭·진동)'], ['streak', '가로지르기(속도)'], ['rain', '선운동 스크래치(가로·세로)']], default: 'eq', group: '형태' },
-    { id: 'eqStyle', rerender: true, when: (P) => P.mode === 'eq', label: '리듬선 움직임', type: 'select', options: [['dance', '너울 춤 (BPM에 맞춰 흐름)'], ['classic', '면별 진동 (구버전)']], default: 'dance', group: '형태', hint: '너울 춤: 부드러운 물결 언덕이 박자에 맞춰 부풀고 흘러가며 춤춤. 구버전: 면마다 정해진 횟수로 위아래 진동' },
+    { id: 'eqStyle', rerender: true, when: (P) => P.mode === 'eq', label: '리듬선 움직임', type: 'select', options: [['points', '제어점 너울 (타격마다 위·아래로 쓰윽)'], ['dance', '너울 춤 (BPM에 맞춰 흐름)'], ['classic', '면별 진동 (구버전)']], default: 'points', group: '형태', hint: '제어점 너울: 선 위 점들이 박자·타격마다 위·아래로 부드럽게 미끄러지고 점 사이는 곡선으로 이어짐. 너울 춤: 물결 언덕이 박자에 맞춰 부풀며 흘러감. 구버전: 면마다 정해진 횟수로 위아래 진동' },
     { id: 'count', when: (P) => P.mode === 'eq', label: '선 수', type: 'range', min: 1, max: 80, step: 1, default: 3, group: '형태' },
     { id: 'baseY', when: (P) => P.mode === 'eq', label: '기준 높이', type: 'range', min: 0, max: 1, step: 0.01, default: 0.5, group: '형태', key: true },
     { id: 'spacing', when: (P) => P.mode === 'eq', label: '선 간격', type: 'range', min: 0, max: 0.4, step: 0.005, default: 0.04, group: '형태', key: true },
@@ -19,21 +19,34 @@ registry.modules.line = {
     { id: 'faceCounts', when: (P) => P.mode === 'eq' && P.eqStyle === 'classic', label: '면별 요동 횟수 (A,B,C…)', type: 'text', default: '5,3,1,5,3,1', group: '움직임', hint: '연출안 1_4: A 5회·B 3회·C 1회' },
     { id: 'oscSpeed', when: (P) => P.mode === 'eq' && P.eqStyle === 'classic', label: '요동 속도(Hz)', type: 'range', min: 0, max: 6, step: 0.01, default: 0.8, group: '움직임', key: true },
     { id: 'bpm', when: (P) => P.mode === 'eq' && P.eqStyle !== 'classic', label: 'BPM (큐시트 템포)', type: 'range', min: 40, max: 200, step: 1, default: 120, group: '움직임', key: true, hint: '박자마다 물결이 부풀고, 박자 흐름에 맞춰 언덕이 좌우로 너울거림' },
-    { id: 'waves', when: (P) => P.mode === 'eq' && P.eqStyle !== 'classic', label: '물결 언덕 수(전체 폭)', type: 'range', min: 0.5, max: 16, step: 0.1, default: 3, group: '움직임', key: true, hint: '360° 연결이면 정수로 맞춰 이음새 없이 이어짐' },
-    { id: 'travel', when: (P) => P.mode === 'eq' && P.eqStyle !== 'classic', label: '흐름 속도(언덕/박자)', type: 'range', min: -1, max: 1, step: 0.005, default: 0.06, group: '움직임', key: true, hint: '물결이 옆으로 흘러가는 속도. 0이면 제자리에서 너울만' },
-    { id: 'beatAmt', when: (P) => P.mode === 'eq' && P.eqStyle !== 'classic', label: '박자 부풂', type: 'range', min: 0, max: 1, step: 0.01, default: 0.45, group: '움직임', key: true, hint: '박자마다 언덕이 부드럽게 솟았다 가라앉는 정도' },
-    { id: 'groove', when: (P) => P.mode === 'eq' && P.eqStyle !== 'classic', label: '그루브(좌우 흔들림)', type: 'range', min: 0, max: 1, step: 0.01, default: 0.5, group: '움직임', key: true, hint: '2박마다 물결이 좌우로 몸을 흔드는 정도' },
-    { id: 'morph', when: (P) => P.mode === 'eq' && P.eqStyle !== 'classic', label: '모양 변화', type: 'range', min: 0, max: 1, step: 0.01, default: 0.55, group: '움직임', key: true, hint: '언덕 높이·간격이 천천히 바뀌며 같은 모양이 반복되지 않게' },
-    { id: 'morphBeats', when: (P) => P.mode === 'eq' && P.eqStyle !== 'classic', label: '모양 변화 주기(박)', type: 'range', min: 2, max: 64, step: 1, default: 16, group: '움직임' },
-    { id: 'bell', when: (P) => P.mode === 'eq' && P.eqStyle !== 'classic', label: '언덕 모양(0 사인 ↔ 1 종 모양)', type: 'range', min: 0, max: 1, step: 0.01, default: 0.5, group: '움직임', key: true, hint: '1에 가까울수록 바닥은 평평하고 언덕만 솟는 종 모양' },
+    { id: 'waves', when: (P) => P.mode === 'eq' && P.eqStyle === 'dance', label: '물결 언덕 수(전체 폭)', type: 'range', min: 0.5, max: 16, step: 0.1, default: 3, group: '움직임', key: true, hint: '360° 연결이면 정수로 맞춰 이음새 없이 이어짐' },
+    { id: 'travel', when: (P) => P.mode === 'eq' && P.eqStyle === 'dance', label: '흐름 속도(언덕/박자)', type: 'range', min: -1, max: 1, step: 0.005, default: 0.06, group: '움직임', key: true, hint: '물결이 옆으로 흘러가는 속도. 0이면 제자리에서 너울만' },
+    { id: 'beatAmt', when: (P) => P.mode === 'eq' && P.eqStyle === 'dance', label: '박자 부풂', type: 'range', min: 0, max: 1, step: 0.01, default: 0.45, group: '움직임', key: true, hint: '박자마다 언덕이 부드럽게 솟았다 가라앉는 정도' },
+    { id: 'groove', when: (P) => P.mode === 'eq' && P.eqStyle === 'dance', label: '그루브(좌우 흔들림)', type: 'range', min: 0, max: 1, step: 0.01, default: 0.5, group: '움직임', key: true, hint: '2박마다 물결이 좌우로 몸을 흔드는 정도' },
+    { id: 'morph', when: (P) => P.mode === 'eq' && P.eqStyle === 'dance', label: '모양 변화', type: 'range', min: 0, max: 1, step: 0.01, default: 0.55, group: '움직임', key: true, hint: '언덕 높이·간격이 천천히 바뀌며 같은 모양이 반복되지 않게' },
+    { id: 'morphBeats', when: (P) => P.mode === 'eq' && P.eqStyle === 'dance', label: '모양 변화 주기(박)', type: 'range', min: 2, max: 64, step: 1, default: 16, group: '움직임' },
+    { id: 'bell', when: (P) => P.mode === 'eq' && P.eqStyle === 'dance', label: '언덕 모양(0 사인 ↔ 1 종 모양)', type: 'range', min: 0, max: 1, step: 0.01, default: 0.5, group: '움직임', key: true, hint: '1에 가까울수록 바닥은 평평하고 언덕만 솟는 종 모양' },
     { id: 'fan', when: (P) => P.mode === 'eq' && P.eqStyle !== 'classic', label: '언덕에서 선 벌어짐', type: 'range', min: 0, max: 1, step: 0.01, default: 0.55, group: '움직임', key: true, hint: '여러 가닥이 언덕 꼭대기에서 부채처럼 벌어지고 골에서 모임' },
-    { id: 'phaseStep', when: (P) => P.mode === 'eq', label: '선 간 위상차', type: 'range', min: 0, max: 3.14, step: 0.01, default: 0.6, group: '움직임' },
+    // 제어점 너울: 선 위 N개의 점이 타격(박자·마커)마다 위·아래 목표로 부드럽게 미끄러지고, 점 사이는 곡선으로 잇는다
+    { id: 'ptTrigger', when: (P) => P.mode === 'eq' && P.eqStyle === 'points', label: '움직이는 때', type: 'select', options: [['beat', 'BPM 박자마다'], ['event', '마커·소리 타격마다'], ['both', '박자 + 타격']], default: 'beat', group: '움직임', hint: '띵·동·땡 마커에 맞추려면 「마커·소리 타격마다」' },
+    { id: 'ptEvery', when: (P) => P.mode === 'eq' && P.eqStyle === 'points' && P.ptTrigger !== 'event', label: '몇 박마다', type: 'range', min: 0.25, max: 8, step: 0.25, default: 1, group: '움직임', key: true },
+    { id: 'ptCount', when: (P) => P.mode === 'eq' && P.eqStyle === 'points', label: '제어점 수', type: 'range', min: 3, max: 48, step: 1, default: 7, group: '움직임', key: true, hint: '선을 이루는 점 개수 — 많을수록 굽이가 잘게 나뉨' },
+    { id: 'ptPattern', when: (P) => P.mode === 'eq' && P.eqStyle === 'points', label: '위·아래 배치', type: 'select', options: [['zigzag', '이웃 점 번갈아 (파도)'], ['same', '모든 점 함께 (선 전체가 위↔아래)'], ['random', '점마다 무작위']], default: 'zigzag', group: '움직임', hint: '타격마다 방향이 뒤집혀 위로 쓰윽 → 아래로 쓰윽' },
+    { id: 'ptVar', when: (P) => P.mode === 'eq' && P.eqStyle === 'points', label: '점별 진폭 편차', type: 'range', min: 0, max: 1, step: 0.01, default: 0.55, group: '움직임', key: true, hint: '0=모든 점이 같은 높이, 1=점마다·타격마다 높이가 크게 다름' },
+    { id: 'ptGlide', when: (P) => P.mode === 'eq' && P.eqStyle === 'points', label: '쓰윽 시간(초)', type: 'range', min: 0.05, max: 3, step: 0.01, default: 0.45, group: '움직임', key: true, hint: '목표 높이까지 미끄러지는 시간. 다음 타격이 먼저 오면 그 자리에서 이어서 움직임' },
+    { id: 'ptEase', when: (P) => P.mode === 'eq' && P.eqStyle === 'points', label: '가속·감속 부드러움', type: 'range', min: 0, max: 1, step: 0.01, default: 0.7, group: '움직임', hint: '0=일정한 속도, 1=천천히 출발해 빨라졌다가 천천히 멈춤' },
+    { id: 'ptSettle', when: (P) => P.mode === 'eq' && P.eqStyle === 'points', label: '타격 사이 기준선 복귀', type: 'range', min: 0, max: 1, step: 0.01, default: 0, group: '움직임', key: true, hint: '0=다음 타격까지 그 높이 유지, 1=쓰윽 뒤 기준선으로 천천히 돌아옴' },
+    { id: 'ptCurve', when: (P) => P.mode === 'eq' && P.eqStyle === 'points', label: '선 곡률 (0 직선 ↔ 1 곡선)', type: 'range', min: 0, max: 1, step: 0.01, default: 1, group: '움직임', key: true, hint: '0=점과 점을 곧게 잇는 꺾은선(정직), 1=점을 부드럽게 지나는 곡선' },
+    { id: 'ptBillow', when: (P) => P.mode === 'eq' && P.eqStyle === 'points', label: '너울짐 최대(오버슈트)', type: 'range', min: 0, max: 3, step: 0.01, default: 1, group: '움직임', key: true, hint: '곡선이 점을 지나며 바깥으로 부푸는 정도. 1=기본 곡선, 2~3=크게 출렁' },
+    { id: 'ptEnds', when: (P) => P.mode === 'eq' && P.eqStyle === 'points', label: '양 끝 점 기준선에 고정', type: 'bool', default: true, group: '움직임', hint: '360° 연결이면 무시(고리로 이어짐)' },
+    { id: 'ptLag', when: (P) => P.mode === 'eq' && P.eqStyle === 'points', label: '가닥 따라오기 지연(초)', type: 'range', min: 0, max: 0.5, step: 0.005, default: 0.05, group: '움직임', hint: '선이 여러 가닥이면 뒤 가닥이 이만큼 늦게 따라와 띠처럼 보임' },
+    { id: 'phaseStep', when: (P) => P.mode === 'eq' && P.eqStyle !== 'points', label: '선 간 위상차', type: 'range', min: 0, max: 3.14, step: 0.01, default: 0.6, group: '움직임' },
     { id: 'noise', when: (P) => P.mode === 'eq', label: '거칠기', type: 'range', min: 0, max: 1.5, step: 0.01, default: 0.2, group: '움직임', key: true },
     { id: 'noiseSpeed', when: (P) => P.mode === 'eq', label: '거칠기 흐름 속도', type: 'range', min: 0, max: 6, step: 0.01, default: 0.8, group: '움직임', key: true },
     { id: 'sync', when: (P) => P.mode !== 'rain', label: '흐름 싱크(0 따로 ↔ 1 통일)', type: 'range', min: 0, max: 1, step: 0.01, default: 0, group: '움직임', key: true, hint: '0=선들이 완전히 따로, 1=하나의 중심 운동으로 밀집. 가로지르기·리듬선에 적용' },
-    { id: 'pulseSpeed', when: (P) => P.mode === 'eq', label: '이벤트 펄스 전파 속도', type: 'range', min: 0, max: 3, step: 0.01, default: 0.9, group: '반응' },
-    { id: 'pulseAmp', when: (P) => P.mode === 'eq', label: '이벤트 펄스 높이', type: 'range', min: 0, max: 0.6, step: 0.005, default: 0.15, group: '반응' },
-    { id: 'pulseWidth', when: (P) => P.mode === 'eq', label: '이벤트 펄스 폭', type: 'range', min: 0.005, max: 0.3, step: 0.005, default: 0.04, group: '반응' },
+    { id: 'pulseSpeed', when: (P) => P.mode === 'eq' && P.eqStyle !== 'points', label: '이벤트 펄스 전파 속도', type: 'range', min: 0, max: 3, step: 0.01, default: 0.9, group: '반응' },
+    { id: 'pulseAmp', when: (P) => P.mode === 'eq' && P.eqStyle !== 'points', label: '이벤트 펄스 높이', type: 'range', min: 0, max: 0.6, step: 0.005, default: 0.15, group: '반응' },
+    { id: 'pulseWidth', when: (P) => P.mode === 'eq' && P.eqStyle !== 'points', label: '이벤트 펄스 폭', type: 'range', min: 0.005, max: 0.3, step: 0.005, default: 0.04, group: '반응' },
     // streak
     { id: 'from', when: (P) => P.mode === 'streak', label: '시작 면 (A~F / 랜덤)', type: 'text', default: 'A', group: '가로지르기', hint: '여러 개 쓰면 그중 무작위: 예) A,B  ·  "랜덤"은 모든 면' },
     { id: 'to', when: (P) => P.mode === 'streak', label: '끝 면 (A~F / 랜덤)', type: 'text', default: 'F', group: '가로지르기' },
@@ -61,6 +74,7 @@ registry.modules.line = {
     { id: 'rainBurst', when: (P) => P.mode === 'rain', label: '이벤트당 생성', type: 'range', min: 0, max: 200, step: 1, default: 20, group: '스크래치' },
     // material
     { id: 'style', label: '선 재질', type: 'select', options: [['neon', '네온(빛)'], ['tube', '튜브(입체 원통)'], ['ribbon', '리본(납작한 띠)'], ['brush', '붓 터치'], ['flat', '평면(매트)'], ['beads', '구슬 연결']], default: 'neon', group: '물성', hint: '빛 이외의 입체·평면 재질. 레이어 합성(곱하기·하드라이트 등)과 함께 쓰면 효과적' },
+    { id: 'join', label: '선 이음 처리', type: 'select', options: [['seamless', '매끈하게 (점 무늬 없음)'], ['legacy', '예전 방식 (이음점이 겹쳐 밝음 · 점 무늬)']], default: 'seamless', group: '물성', hint: '선은 짧은 조각을 이어 그립니다. 예전 방식은 이음점마다 빛이 겹쳐 구슬처럼 보였고, 매끈하게는 겹침 없이 한 줄로 흐릅니다. 예전에 만든 리듬선은 모양을 지키려고 예전 방식으로 열림' },
     { id: 'core', label: '선 두께(px)', type: 'range', min: 0.5, max: 80, step: 0.1, default: 3, group: '물성', key: true },
     { id: 'coreVar', label: '두께 편차', type: 'range', min: 0, max: 1, step: 0.01, default: 0.3, group: '물성', hint: '선마다 두께를 무작위로 가감(0=모두 같은 두께)' },
     { id: 'halo', label: '확산(px)', type: 'range', min: 0, max: 80, step: 0.5, default: 10, group: '물성', key: true },
@@ -79,10 +93,15 @@ registry.modules.line = {
     { id: 'intensity', label: '밝기', type: 'range', min: 0, max: 3, step: 0.01, default: 1, group: '색상', key: true },
     { id: 'collider', label: '물리 도형과 충돌', type: 'bool', default: true, group: '반응' },
   ],
+  // 예전 프로젝트 열기: 새 항목이 없던 레이어는 예전 모습 그대로 (리듬선 → 너울 춤·예전 이음, 가로지르기·스크래치 → 매끈한 이음)
+  migrate(P, raw) {
+    if (raw.eqStyle === undefined) P.eqStyle = 'dance';
+    if (raw.join === undefined) P.join = P.mode === 'eq' ? 'legacy' : 'seamless';
+  },
   create(engine, L) {
     const gl = engine.gl;
     const inst = {
-      reset(rng, P) { this.rng = rng; this.time = 0; this.nt = 0; this.pulses = []; this.drops = []; this.streaks = []; this.acc = 0; this.sacc = 0; this.polys = []; this.hist = []; this.prevY = []; this.seeds = Array.from({ length: 80 }, () => rng() * 100); },
+      reset(rng, P) { this.hits = []; this.lastBeat = -1; this.hitK = 0; this.rng = rng; this.time = 0; this.nt = 0; this.pulses = []; this.drops = []; this.streaks = []; this.acc = 0; this.sacc = 0; this.polys = []; this.hist = []; this.prevY = []; this.seeds = Array.from({ length: 80 }, () => rng() * 100); },
       pickFace(str, n) {
         const s = String(str || '').trim();
         if (!s || /랜덤|random|\*/i.test(s)) return this.rng.int(n);
@@ -133,7 +152,85 @@ registry.modules.line = {
           for (const s of this.streaks) { s.trav += s.v * dt; if (!s.arrived && s.trav >= s.span) { s.arrived = true; s.trav = s.span; } if (s.arrived) s.fadeT += dt; }
           this.streaks = this.streaks.filter(s => !s.arrived || s.fadeT < fadeTime);
         }
+        if (P.mode === 'eq' && P.eqStyle === 'points') this.ptStep(P, evs);
         this.buildGeometry(P, dt);
+      },
+      // ---------------- 제어점 너울 ----------------
+      // 타격 k 마다 점 i 의 목표 높이(-1..1)가 정해지고, 점은 직전 위치에서 목표까지 「쓰윽」 미끄러진다.
+      // 목표는 (타격 번호, 점 번호, 레이어 시드)만으로 정해지는 값이라 어느 프레임을 다시 렌더해도 같다.
+      ptHash(k, i) {
+        let x = (Math.imul(k + 0x9e37, 0x85ebca6b) ^ Math.imul(i + 0x632b, 0xc2b2ae35) ^ Math.floor(this.seeds[0] * 1e6)) >>> 0;
+        x = Math.imul(x ^ (x >>> 16), 0x7feb352d) >>> 0; x = Math.imul(x ^ (x >>> 15), 0x846ca68b) >>> 0; x = (x ^ (x >>> 16)) >>> 0;
+        return x / 4294967296;
+      },
+      ptNum(P) { return Math.max(3, Math.min(48, Math.round(P.ptCount || 7))); },
+      ptTarget(P, k, i, N) {
+        if (!engine.project.wrap && P.ptEnds !== false && (i === 0 || i === N - 1)) return 0;
+        const pat = P.ptPattern || 'zigzag';
+        const sg = pat === 'same' ? (k % 2 ? -1 : 1) : pat === 'zigzag' ? ((i + k) % 2 ? -1 : 1) : (this.ptHash(k, i + 997) < 0.5 ? -1 : 1);
+        const v = P.ptVar ?? 0.55, r = 0.4 * this.ptHash(-7, i) + 0.6 * this.ptHash(k, i);   // 점 고유 성격 + 타격마다 변화
+        return sg * (1 - v * (1 - r));
+      },
+      ptValue(P, t, i, N) {
+        const H = this.hits; let j = H.length - 1;
+        while (j >= 0 && H[j].t > t) j--;
+        if (j < 0) return 0;
+        const h = H[j], g = Math.max(0.01, P.ptGlide ?? 0.45), u = Math.min(1, Math.max(0, (t - h.t) / g));
+        const sm = u * u * u * (u * (u * 6 - 15) + 10), e = u + ((P.ptEase ?? 0.7) * (sm - u));
+        const to = this.ptTarget(P, h.k, i, N), fr = h.from[i] ?? 0;
+        if ((P.ptSettle || 0) > 0 && t - h.t > g) return to * Math.exp(-(t - h.t - g) * P.ptSettle * 3);
+        return fr + (to - fr) * e;
+      },
+      ptStep(P, evs) {
+        const N = this.ptNum(P), trig = P.ptTrigger || 'beat', T = this.time;
+        const add = (t) => {
+          const from = new Float32Array(N);
+          for (let i = 0; i < N; i++) from[i] = this.ptValue(P, t, i, N);
+          this.hits.push({ t, k: this.hitK++, from });
+          if (this.hits.length > 32) this.hits.shift();
+        };
+        if (trig !== 'event') {
+          const iv = 60 / Math.max(1, P.bpm || 120) * Math.max(0.25, P.ptEvery || 1), b = Math.floor(T / iv + 1e-9);
+          if (b > this.lastBeat) { for (let q = Math.max(this.lastBeat + 1, b - 2); q <= b; q++) add(q * iv); this.lastBeat = b; }
+        }
+        if (trig !== 'beat' && evs.length) add(T);
+      },
+      buildPoints(P, dt, polys, col) {
+        const A = engine.aspect, WR = !!engine.project.wrap, N = this.ptNum(P);
+        const M = Math.min(900, Math.max(160, Math.round(140 * A)));
+        const cnt = Math.max(1, P.count), mid = (cnt - 1) / 2, sync = P.sync || 0;
+        const nseg = WR ? N : N - 1, bil = P.ptBillow ?? 1, cur = P.ptCurve ?? 1, vals = new Float64Array(N);
+        for (let li = 0; li < cnt; li++) {
+          const c = cnt > 1 ? (li - mid) / mid : 0;
+          const lw = Math.max(0.05, 1 + ((this.seeds[li % 80] * 7.13 % 1) - 0.5) * 2 * (P.coreVar ?? 0));
+          const ampMul = 1 + c * 0.12 * (1 - sync), tl = this.time - li * (P.ptLag ?? 0.05) * (1 - sync);
+          for (let i = 0; i < N; i++) vals[i] = this.ptValue(P, tl, i, N) * P.amp * ampMul;
+          const at = (i) => WR ? vals[((i % N) + N) % N] : vals[Math.max(0, Math.min(N - 1, i))];
+          const pts = new Float32Array((M + 1) * 2), prev = this.prevY[li];
+          for (let k = 0; k <= M; k++) {
+            const u = k / M, x = u * nseg, j = Math.min(nseg - 1, Math.floor(x)), s = x - j;
+            const pm = at(j - 1), p0 = at(j), p1 = at(j + 1), p2 = at(j + 2);
+            const lin = p0 + (p1 - p0) * s;
+            // 점을 지나는 곡선(에르미트): 접선 = 너울짐 × 이웃 점 차이 — 1 이면 기본 곡선, 클수록 점 바깥으로 부풂(오버슈트)
+            const m0 = bil * (p1 - pm) * 0.5, m1 = bil * (p2 - p0) * 0.5, s2 = s * s, s3 = s2 * s;
+            const herm = (2 * s3 - 3 * s2 + 1) * p0 + (s3 - 2 * s2 + s) * m0 + (-2 * s3 + 3 * s2) * p1 + (s3 - s2) * m1;
+            let y = lin + (herm - lin) * cur;
+            const spread = (li - mid) * P.spacing * (1 - sync * 0.85) * (1 + P.fan * 2 * Math.min(1.5, Math.abs(y) / Math.max(P.amp, 1e-3)));
+            if (P.noise > 0) {
+              let nz;
+              if (WR) { const th = u * Math.PI * 2, R1 = A * 1.5 / (Math.PI * 2); nz = webgl.noise.n3(Math.cos(th) * R1 + this.seeds[li % 80], Math.sin(th) * R1, this.nt * 0.5 + li * 0.3); }
+              else nz = webgl.noise.n2(u * A * 1.5 + this.seeds[li % 80], this.nt * 0.5 + li * 0.3);
+              y += nz * P.noise * 0.35 * Math.max(P.amp, 0.05);
+            }
+            pts[k * 2] = u; pts[k * 2 + 1] = P.baseY + y + spread;
+          }
+          polys.push({ pts, ci: li, alpha: null, w: lw });
+          if (P.collider) for (let k = 0; k < M; k++) {
+            const vy = prev && dt > 0 ? (pts[k * 2 + 1] - prev[k * 2 + 1]) / dt : 0;
+            col.push(pts[k * 2] * A, pts[k * 2 + 1], pts[k * 2 + 2] * A, pts[k * 2 + 3], 0, vy);
+          }
+          this.prevY[li] = pts;
+        }
       },
       spawnDrop(P, pos) {
         const r = this.rng, dir = P.flowDir || 'down';
@@ -204,7 +301,9 @@ registry.modules.line = {
         const A = engine.aspect, n = engine.project.faces, WR = !!engine.project.wrap;
         const polys = [];   // {pts:[x,y,...], ci, alpha:[...] or null, w}
         const col = [];      // collider segs
-        if (P.mode === 'eq' && P.eqStyle !== 'classic') {
+        if (P.mode === 'eq' && P.eqStyle === 'points') {
+          this.buildPoints(P, dt, polys, col);
+        } else if (P.mode === 'eq' && P.eqStyle !== 'classic') {
           this.buildDance(P, dt, polys, col);
         } else if (P.mode === 'eq') {
           const counts = String(P.faceCounts).split(/[\s,]+/).map(Number).filter(v => !isNaN(v));
@@ -251,7 +350,7 @@ registry.modules.line = {
             if (hd - tl <= 1e-5) continue;
             const fadeMul = s.arrived ? Math.max(0, 1 - s.fadeT / fadeTime) : 1;
             if (fadeMul <= 0.002) continue;
-            const segN = Math.max(6, Math.round((hd - tl) * A * 40));
+            const segN = P.join === 'legacy' ? Math.max(6, Math.round((hd - tl) * A * 40)) : Math.min(600, Math.max(8, Math.round((hd - tl) * A * 120)));   // 촘촘하게 → 꺾임 없이 매끈한 곡선
             const pts = new Float32Array((segN + 1) * 2), al = new Float32Array(segN + 1);
             for (let k = 0; k <= segN; k++) {
               const d = tl + (hd - tl) * k / segN, u = d / span;
@@ -297,17 +396,33 @@ registry.modules.line = {
           const sx = kind === 'shadow' ? P.shadowX / docW : 0, sy = kind === 'shadow' ? P.shadowY / docH : 0;
           for (const p of polys) {
             const pts = p.pts, m = pts.length / 2;
+            // 선분 방향(문서 px, 단위 벡터). 360° 이음새를 건너뛰는 선분·길이 0 선분은 0 → 그 이음점은 둥근 끝
+            const dir = new Float32Array(Math.max(0, m - 1) * 2);
+            for (let k = 0; k < m - 1; k++) {
+              const ddx = (pts[k * 2 + 2] - pts[k * 2]) * docW, ddy = (pts[k * 2 + 3] - pts[k * 2 + 1]) * docH, l = Math.hypot(ddx, ddy);
+              if (Math.abs(pts[k * 2 + 2] - pts[k * 2]) > 0.5 || l < 1e-6) continue;
+              dir[k * 2] = ddx / l; dir[k * 2 + 1] = ddy / l;
+            }
+            const has = (k) => k >= 0 && k < m - 1 && (dir[k * 2] !== 0 || dir[k * 2 + 1] !== 0);
+            const legacy = P.join === 'legacy';
             let along = 0;
             for (let k = 0; k < m - 1; k++) {
               const x0 = pts[k * 2], y0 = pts[k * 2 + 1], x1 = pts[k * 2 + 2], y1 = pts[k * 2 + 3];
               const segLen = Math.hypot((x1 - x0) * docW, (y1 - y0) * docH);
-              if (Math.abs(x1 - x0) > 0.5) { along += segLen; continue; }              // seam jump (360° wrap)
-              const a = (p.alpha ? p.alpha[k + 1] : 1) * P.intensity * alphaMul;
-              if (a < 0.003) { along += segLen; continue; }
-              if (kind === 'shadow') sg.push(x0 + sx, y0 + sy + dy, x1 + sx, y1 + sy + dy, P.core * p.w, P.shadowBlur, 0, 0, 0, a * P.shadow, 0, 6, along, 0);
+              if (legacy ? Math.abs(x1 - x0) > 0.5 : !has(k)) { along += segLen; continue; }   // seam jump (360° wrap) / zero length
+              const mul = P.intensity * alphaMul;
+              let a0 = (p.alpha ? p.alpha[k] : 1) * mul, a1 = (p.alpha ? p.alpha[k + 1] : 1) * mul;
+              if (legacy) a0 = a1;                                                          // 예전 방식: 선분 끝 값 하나
+              if (Math.max(a0, a1) < 0.003) { along += segLen; continue; }
+              // 이음점 접선(앞뒤 선분 방향의 합) — 이웃 선분과 이등분선으로 나눠 그려 이음점마다 빛이 겹치는 구슬 무늬를 없앰
+              let t0x = 0, t0y = 0, t1x = 0, t1y = 0;
+              if (!legacy && has(k - 1)) { t0x = (dir[k * 2 - 2] + dir[k * 2]) / docW; t0y = (dir[k * 2 - 1] + dir[k * 2 + 1]) / docH; }
+              if (!legacy && has(k + 1)) { t1x = (dir[k * 2] + dir[k * 2 + 2]) / docW; t1y = (dir[k * 2 + 1] + dir[k * 2 + 3]) / docH; }
+              const aE = legacy ? -1 : a1;
+              if (kind === 'shadow') sg.push(x0 + sx, y0 + sy + dy, x1 + sx, y1 + sy + dy, P.core * p.w, P.shadowBlur, 0, 0, 0, a0 * P.shadow, 0, 6, along, 0, t0x, t0y, t1x, t1y, legacy ? -1 : a1 * P.shadow);
               else {
                 const c = colorOf(p, (x0 + x1) * 0.5, depthF);
-                sg.push(x0, y0 + dy, x1, y1 + dy, P.core * p.w, P.halo * p.w, c[0], c[1], c[2], a, P.white, style, along, P.bloom);
+                sg.push(x0, y0 + dy, x1, y1 + dy, P.core * p.w, P.halo * p.w, c[0], c[1], c[2], a0, P.white, style, along, P.bloom, t0x, t0y, t1x, t1y, aE);
               }
               along += segLen;
             }

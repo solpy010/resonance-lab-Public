@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- RESONANCE LAB v0.5.9 — Unlicense / 퍼블릭 도메인. 누구나 자유롭게 사용·수정·배포할 수 있습니다. https://unlicense.org
+<!-- RESONANCE LAB v0.6.0 — Unlicense / 퍼블릭 도메인. 누구나 자유롭게 사용·수정·배포할 수 있습니다. https://unlicense.org
      포함된 오픈소스는 각자의 라이선스를 따릅니다: mp4-muxer (MIT). 소스: src/ (ES 모듈), 빌드: build.mjs (Vite) -->
 <html lang="ko">
 <head>
@@ -623,7 +623,7 @@ var SegBatch = class {
 		this.gl = gl;
 		this.max = max;
 		this.n = 0;
-		this.stride = 16;
+		this.stride = 20;
 		this.data = new Float32Array(max * this.stride);
 		const vs = `#version 300 es
     layout(location=0) in vec2 p;
@@ -631,8 +631,9 @@ var SegBatch = class {
     layout(location=2) in vec4 a1;
     layout(location=3) in vec4 a2;
     layout(location=4) in vec4 a3;
+    layout(location=5) in vec4 a4;
     uniform vec2 res; uniform float pxScale;
-    out vec2 d; out float L; out vec4 col; out vec4 prm; out vec2 extra; out float vext;
+    out vec2 d; out float L; out vec4 col; out vec4 prm; out vec2 extra; out float vext; out vec4 tj; out float aEnd;
     void main(){
       vec2 P0 = a0.xy*res, P1 = a0.zw*res;
       vec2 dir = P1-P0; float len = max(length(dir), 1e-4); dir/=len;
@@ -642,17 +643,23 @@ var SegBatch = class {
       float t = p.x*0.5+0.5;
       vec2 pos = mix(P0 - dir*ext, P1 + dir*ext, t) + nrm * p.y * ext;
       d = vec2(mix(-ext, len+ext, t), p.y*ext); L = len;
-      col = vec4(a1.zw, a2.x, a2.y); prm = vec4(core, halo, a2.z, a2.w); extra = vec2(a3.x*pxScale, a3.y);
+      col = vec4(a1.zw, a2.x, a2.y); prm = vec4(core, halo, a2.z, a2.w); extra = vec2(a3.x*pxScale, a3.y); aEnd = a3.z;
+      vec2 t0 = a4.xy * res, t1 = a4.zw * res;   // 이음점 접선 → 이 선분의 좌표(길이 방향, 폭 방향)로
+      t0 = dot(t0, t0) > 1e-12 ? normalize(t0) : vec2(0.0); t1 = dot(t1, t1) > 1e-12 ? normalize(t1) : vec2(0.0);
+      tj = vec4(dot(t0, dir), dot(t0, nrm), dot(t1, dir), dot(t1, nrm));
       gl_Position = vec4(pos/res*2.0-1.0, 0.0, 1.0);
     }`;
 		const fs = `#version 300 es
     precision highp float;
-    in vec2 d; in float L; in vec4 col; in vec4 prm; in vec2 extra; in float vext; out vec4 frag;
+    in vec2 d; in float L; in vec4 col; in vec4 prm; in vec2 extra; in float vext; in vec4 tj; in float aEnd; out vec4 frag;
     float h1(vec2 p){ vec3 p3 = fract(vec3(p.xyx)*.1031); p3 += dot(p3, p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
     float vn(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
       return mix(mix(h1(i),h1(i+vec2(1,0)),u.x), mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),u.x), u.y); }
     void main(){
       float core = max(prm.x, 0.5), halo = prm.y, white = prm.z, style = prm.w;
+      // 이음점 이등분선 바깥(이웃 선분 몫)은 그리지 않음 → 이음점에서 빛이 겹치지 않는다
+      if (dot(tj.xy, tj.xy) > 0.25 && dot(d, tj.xy) < 0.0) discard;
+      if (dot(tj.zw, tj.zw) > 0.25 && dot(vec2(d.x - L, d.y), tj.zw) >= 0.0) discard;
       float along = clamp(d.x, 0.0, L);
       float dist = length(vec2(d.x-along, d.y));
       float hw = core*0.5;
@@ -663,7 +670,7 @@ var SegBatch = class {
       float endx = max(max(-d.x, d.x - L), 0.0);
       float win = (1.0 - smoothstep(vext*0.74, vext*0.99, abs(d.y))) * (1.0 - smoothstep(vext*0.74, vext*0.99, endx));
       glowH *= win;
-      vec3 c = col.rgb; float A = col.a;
+      vec3 c = col.rgb; float A = aEnd >= 0.0 ? mix(col.a, aEnd, along / max(L, 1e-4)) : col.a;
       vec3 rgb; float a;
       if (style < 0.5) {            // neon: white-hot core + coloured halo
         rgb = mix(c, vec3(1.0), white*inside); a = clamp(inside + glowH*0.85, 0.0, 1.0);
@@ -730,7 +737,7 @@ var SegBatch = class {
 		gl.bindBuffer(gl.ARRAY_BUFFER, this.ib);
 		gl.bufferData(gl.ARRAY_BUFFER, this.data.byteLength, gl.DYNAMIC_DRAW);
 		const B = this.stride * 4;
-		for (let i = 0; i < 4; i++) {
+		for (let i = 0; i < 5; i++) {
 			gl.enableVertexAttribArray(1 + i);
 			gl.vertexAttribPointer(1 + i, 4, gl.FLOAT, false, B, i * 16);
 			gl.vertexAttribDivisor(1 + i, 1);
@@ -740,7 +747,7 @@ var SegBatch = class {
 	begin() {
 		this.n = 0;
 	}
-	push(x0, y0, x1, y1, core, halo, r, g, b, a, white, style, along0, bloom) {
+	push(x0, y0, x1, y1, core, halo, r, g, b, a, white, style, along0, bloom, t0x, t0y, t1x, t1y, aEnd) {
 		if (this.n >= this.max) return;
 		const o = this.n++ * this.stride, d = this.data;
 		d[o] = x0;
@@ -757,8 +764,12 @@ var SegBatch = class {
 		d[o + 11] = style || 0;
 		d[o + 12] = along0 || 0;
 		d[o + 13] = bloom || 0;
-		d[o + 14] = 0;
+		d[o + 14] = aEnd ?? -1;
 		d[o + 15] = 0;
+		d[o + 16] = t0x || 0;
+		d[o + 17] = t0y || 0;
+		d[o + 18] = t1x || 0;
+		d[o + 19] = t1y || 0;
 	}
 	flush(target, docW, blend) {
 		const gl = this.gl;
@@ -4444,10 +4455,14 @@ modules.line = {
 			when: (P) => P.mode === "eq",
 			label: "리듬선 움직임",
 			type: "select",
-			options: [["dance", "너울 춤 (BPM에 맞춰 흐름)"], ["classic", "면별 진동 (구버전)"]],
-			default: "dance",
+			options: [
+				["points", "제어점 너울 (타격마다 위·아래로 쓰윽)"],
+				["dance", "너울 춤 (BPM에 맞춰 흐름)"],
+				["classic", "면별 진동 (구버전)"]
+			],
+			default: "points",
 			group: "형태",
-			hint: "너울 춤: 부드러운 물결 언덕이 박자에 맞춰 부풀고 흘러가며 춤춤. 구버전: 면마다 정해진 횟수로 위아래 진동"
+			hint: "제어점 너울: 선 위 점들이 박자·타격마다 위·아래로 부드럽게 미끄러지고 점 사이는 곡선으로 이어짐. 너울 춤: 물결 언덕이 박자에 맞춰 부풀며 흘러감. 구버전: 면마다 정해진 횟수로 위아래 진동"
 		},
 		{
 			id: "count",
@@ -4532,7 +4547,7 @@ modules.line = {
 		},
 		{
 			id: "waves",
-			when: (P) => P.mode === "eq" && P.eqStyle !== "classic",
+			when: (P) => P.mode === "eq" && P.eqStyle === "dance",
 			label: "물결 언덕 수(전체 폭)",
 			type: "range",
 			min: .5,
@@ -4545,7 +4560,7 @@ modules.line = {
 		},
 		{
 			id: "travel",
-			when: (P) => P.mode === "eq" && P.eqStyle !== "classic",
+			when: (P) => P.mode === "eq" && P.eqStyle === "dance",
 			label: "흐름 속도(언덕/박자)",
 			type: "range",
 			min: -1,
@@ -4558,7 +4573,7 @@ modules.line = {
 		},
 		{
 			id: "beatAmt",
-			when: (P) => P.mode === "eq" && P.eqStyle !== "classic",
+			when: (P) => P.mode === "eq" && P.eqStyle === "dance",
 			label: "박자 부풂",
 			type: "range",
 			min: 0,
@@ -4571,7 +4586,7 @@ modules.line = {
 		},
 		{
 			id: "groove",
-			when: (P) => P.mode === "eq" && P.eqStyle !== "classic",
+			when: (P) => P.mode === "eq" && P.eqStyle === "dance",
 			label: "그루브(좌우 흔들림)",
 			type: "range",
 			min: 0,
@@ -4584,7 +4599,7 @@ modules.line = {
 		},
 		{
 			id: "morph",
-			when: (P) => P.mode === "eq" && P.eqStyle !== "classic",
+			when: (P) => P.mode === "eq" && P.eqStyle === "dance",
 			label: "모양 변화",
 			type: "range",
 			min: 0,
@@ -4597,7 +4612,7 @@ modules.line = {
 		},
 		{
 			id: "morphBeats",
-			when: (P) => P.mode === "eq" && P.eqStyle !== "classic",
+			when: (P) => P.mode === "eq" && P.eqStyle === "dance",
 			label: "모양 변화 주기(박)",
 			type: "range",
 			min: 2,
@@ -4608,7 +4623,7 @@ modules.line = {
 		},
 		{
 			id: "bell",
-			when: (P) => P.mode === "eq" && P.eqStyle !== "classic",
+			when: (P) => P.mode === "eq" && P.eqStyle === "dance",
 			label: "언덕 모양(0 사인 ↔ 1 종 모양)",
 			type: "range",
 			min: 0,
@@ -4633,8 +4648,159 @@ modules.line = {
 			hint: "여러 가닥이 언덕 꼭대기에서 부채처럼 벌어지고 골에서 모임"
 		},
 		{
+			id: "ptTrigger",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points",
+			label: "움직이는 때",
+			type: "select",
+			options: [
+				["beat", "BPM 박자마다"],
+				["event", "마커·소리 타격마다"],
+				["both", "박자 + 타격"]
+			],
+			default: "beat",
+			group: "움직임",
+			hint: "띵·동·땡 마커에 맞추려면 「마커·소리 타격마다」"
+		},
+		{
+			id: "ptEvery",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points" && P.ptTrigger !== "event",
+			label: "몇 박마다",
+			type: "range",
+			min: .25,
+			max: 8,
+			step: .25,
+			default: 1,
+			group: "움직임",
+			key: true
+		},
+		{
+			id: "ptCount",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points",
+			label: "제어점 수",
+			type: "range",
+			min: 3,
+			max: 48,
+			step: 1,
+			default: 7,
+			group: "움직임",
+			key: true,
+			hint: "선을 이루는 점 개수 — 많을수록 굽이가 잘게 나뉨"
+		},
+		{
+			id: "ptPattern",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points",
+			label: "위·아래 배치",
+			type: "select",
+			options: [
+				["zigzag", "이웃 점 번갈아 (파도)"],
+				["same", "모든 점 함께 (선 전체가 위↔아래)"],
+				["random", "점마다 무작위"]
+			],
+			default: "zigzag",
+			group: "움직임",
+			hint: "타격마다 방향이 뒤집혀 위로 쓰윽 → 아래로 쓰윽"
+		},
+		{
+			id: "ptVar",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points",
+			label: "점별 진폭 편차",
+			type: "range",
+			min: 0,
+			max: 1,
+			step: .01,
+			default: .55,
+			group: "움직임",
+			key: true,
+			hint: "0=모든 점이 같은 높이, 1=점마다·타격마다 높이가 크게 다름"
+		},
+		{
+			id: "ptGlide",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points",
+			label: "쓰윽 시간(초)",
+			type: "range",
+			min: .05,
+			max: 3,
+			step: .01,
+			default: .45,
+			group: "움직임",
+			key: true,
+			hint: "목표 높이까지 미끄러지는 시간. 다음 타격이 먼저 오면 그 자리에서 이어서 움직임"
+		},
+		{
+			id: "ptEase",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points",
+			label: "가속·감속 부드러움",
+			type: "range",
+			min: 0,
+			max: 1,
+			step: .01,
+			default: .7,
+			group: "움직임",
+			hint: "0=일정한 속도, 1=천천히 출발해 빨라졌다가 천천히 멈춤"
+		},
+		{
+			id: "ptSettle",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points",
+			label: "타격 사이 기준선 복귀",
+			type: "range",
+			min: 0,
+			max: 1,
+			step: .01,
+			default: 0,
+			group: "움직임",
+			key: true,
+			hint: "0=다음 타격까지 그 높이 유지, 1=쓰윽 뒤 기준선으로 천천히 돌아옴"
+		},
+		{
+			id: "ptCurve",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points",
+			label: "선 곡률 (0 직선 ↔ 1 곡선)",
+			type: "range",
+			min: 0,
+			max: 1,
+			step: .01,
+			default: 1,
+			group: "움직임",
+			key: true,
+			hint: "0=점과 점을 곧게 잇는 꺾은선(정직), 1=점을 부드럽게 지나는 곡선"
+		},
+		{
+			id: "ptBillow",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points",
+			label: "너울짐 최대(오버슈트)",
+			type: "range",
+			min: 0,
+			max: 3,
+			step: .01,
+			default: 1,
+			group: "움직임",
+			key: true,
+			hint: "곡선이 점을 지나며 바깥으로 부푸는 정도. 1=기본 곡선, 2~3=크게 출렁"
+		},
+		{
+			id: "ptEnds",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points",
+			label: "양 끝 점 기준선에 고정",
+			type: "bool",
+			default: true,
+			group: "움직임",
+			hint: "360° 연결이면 무시(고리로 이어짐)"
+		},
+		{
+			id: "ptLag",
+			when: (P) => P.mode === "eq" && P.eqStyle === "points",
+			label: "가닥 따라오기 지연(초)",
+			type: "range",
+			min: 0,
+			max: .5,
+			step: .005,
+			default: .05,
+			group: "움직임",
+			hint: "선이 여러 가닥이면 뒤 가닥이 이만큼 늦게 따라와 띠처럼 보임"
+		},
+		{
 			id: "phaseStep",
-			when: (P) => P.mode === "eq",
+			when: (P) => P.mode === "eq" && P.eqStyle !== "points",
 			label: "선 간 위상차",
 			type: "range",
 			min: 0,
@@ -4682,7 +4848,7 @@ modules.line = {
 		},
 		{
 			id: "pulseSpeed",
-			when: (P) => P.mode === "eq",
+			when: (P) => P.mode === "eq" && P.eqStyle !== "points",
 			label: "이벤트 펄스 전파 속도",
 			type: "range",
 			min: 0,
@@ -4693,7 +4859,7 @@ modules.line = {
 		},
 		{
 			id: "pulseAmp",
-			when: (P) => P.mode === "eq",
+			when: (P) => P.mode === "eq" && P.eqStyle !== "points",
 			label: "이벤트 펄스 높이",
 			type: "range",
 			min: 0,
@@ -4704,7 +4870,7 @@ modules.line = {
 		},
 		{
 			id: "pulseWidth",
-			when: (P) => P.mode === "eq",
+			when: (P) => P.mode === "eq" && P.eqStyle !== "points",
 			label: "이벤트 펄스 폭",
 			type: "range",
 			min: .005,
@@ -4992,6 +5158,15 @@ modules.line = {
 			hint: "빛 이외의 입체·평면 재질. 레이어 합성(곱하기·하드라이트 등)과 함께 쓰면 효과적"
 		},
 		{
+			id: "join",
+			label: "선 이음 처리",
+			type: "select",
+			options: [["seamless", "매끈하게 (점 무늬 없음)"], ["legacy", "예전 방식 (이음점이 겹쳐 밝음 · 점 무늬)"]],
+			default: "seamless",
+			group: "물성",
+			hint: "선은 짧은 조각을 이어 그립니다. 예전 방식은 이음점마다 빛이 겹쳐 구슬처럼 보였고, 매끈하게는 겹침 없이 한 줄로 흐릅니다. 예전에 만든 리듬선은 모양을 지키려고 예전 방식으로 열림"
+		},
+		{
 			id: "core",
 			label: "선 두께(px)",
 			type: "range",
@@ -5170,10 +5345,17 @@ modules.line = {
 			group: "반응"
 		}
 	],
+	migrate(P, raw) {
+		if (raw.eqStyle === void 0) P.eqStyle = "dance";
+		if (raw.join === void 0) P.join = P.mode === "eq" ? "legacy" : "seamless";
+	},
 	create(engine, L) {
 		const gl = engine.gl;
 		return {
 			reset(rng, P) {
+				this.hits = [];
+				this.lastBeat = -1;
+				this.hitK = 0;
 				this.rng = rng;
 				this.time = 0;
 				this.nt = 0;
@@ -5294,7 +5476,98 @@ modules.line = {
 					}
 					this.streaks = this.streaks.filter((s) => !s.arrived || s.fadeT < fadeTime);
 				}
+				if (P.mode === "eq" && P.eqStyle === "points") this.ptStep(P, evs);
 				this.buildGeometry(P, dt);
+			},
+			ptHash(k, i) {
+				let x = (Math.imul(k + 40503, 0x85ebca6b) ^ Math.imul(i + 25387, 0xc2b2ae35) ^ Math.floor(this.seeds[0] * 1e6)) >>> 0;
+				x = Math.imul(x ^ x >>> 16, 0x7feb352d) >>> 0;
+				x = Math.imul(x ^ x >>> 15, 0x846ca68b) >>> 0;
+				x = (x ^ x >>> 16) >>> 0;
+				return x / 4294967296;
+			},
+			ptNum(P) {
+				return Math.max(3, Math.min(48, Math.round(P.ptCount || 7)));
+			},
+			ptTarget(P, k, i, N) {
+				if (!engine.project.wrap && P.ptEnds !== false && (i === 0 || i === N - 1)) return 0;
+				const pat = P.ptPattern || "zigzag";
+				return (pat === "same" ? k % 2 ? -1 : 1 : pat === "zigzag" ? (i + k) % 2 ? -1 : 1 : this.ptHash(k, i + 997) < .5 ? -1 : 1) * (1 - (P.ptVar ?? .55) * (1 - (.4 * this.ptHash(-7, i) + .6 * this.ptHash(k, i))));
+			},
+			ptValue(P, t, i, N) {
+				const H = this.hits;
+				let j = H.length - 1;
+				while (j >= 0 && H[j].t > t) j--;
+				if (j < 0) return 0;
+				const h = H[j], g = Math.max(.01, P.ptGlide ?? .45), u = Math.min(1, Math.max(0, (t - h.t) / g));
+				const sm = u * u * u * (u * (u * 6 - 15) + 10), e = u + (P.ptEase ?? .7) * (sm - u);
+				const to = this.ptTarget(P, h.k, i, N), fr = h.from[i] ?? 0;
+				if ((P.ptSettle || 0) > 0 && t - h.t > g) return to * Math.exp(-(t - h.t - g) * P.ptSettle * 3);
+				return fr + (to - fr) * e;
+			},
+			ptStep(P, evs) {
+				const N = this.ptNum(P), trig = P.ptTrigger || "beat", T = this.time;
+				const add = (t) => {
+					const from = new Float32Array(N);
+					for (let i = 0; i < N; i++) from[i] = this.ptValue(P, t, i, N);
+					this.hits.push({
+						t,
+						k: this.hitK++,
+						from
+					});
+					if (this.hits.length > 32) this.hits.shift();
+				};
+				if (trig !== "event") {
+					const iv = 60 / Math.max(1, P.bpm || 120) * Math.max(.25, P.ptEvery || 1), b = Math.floor(T / iv + 1e-9);
+					if (b > this.lastBeat) {
+						for (let q = Math.max(this.lastBeat + 1, b - 2); q <= b; q++) add(q * iv);
+						this.lastBeat = b;
+					}
+				}
+				if (trig !== "beat" && evs.length) add(T);
+			},
+			buildPoints(P, dt, polys, col) {
+				const A = engine.aspect, WR = !!engine.project.wrap, N = this.ptNum(P);
+				const M = Math.min(900, Math.max(160, Math.round(140 * A)));
+				const cnt = Math.max(1, P.count), mid = (cnt - 1) / 2, sync = P.sync || 0;
+				const nseg = WR ? N : N - 1, bil = P.ptBillow ?? 1, cur = P.ptCurve ?? 1, vals = new Float64Array(N);
+				for (let li = 0; li < cnt; li++) {
+					const c = cnt > 1 ? (li - mid) / mid : 0;
+					const lw = Math.max(.05, 1 + (this.seeds[li % 80] * 7.13 % 1 - .5) * 2 * (P.coreVar ?? 0));
+					const ampMul = 1 + c * .12 * (1 - sync), tl = this.time - li * (P.ptLag ?? .05) * (1 - sync);
+					for (let i = 0; i < N; i++) vals[i] = this.ptValue(P, tl, i, N) * P.amp * ampMul;
+					const at = (i) => WR ? vals[(i % N + N) % N] : vals[Math.max(0, Math.min(N - 1, i))];
+					const pts = new Float32Array((M + 1) * 2), prev = this.prevY[li];
+					for (let k = 0; k <= M; k++) {
+						const u = k / M, x = u * nseg, j = Math.min(nseg - 1, Math.floor(x)), s = x - j;
+						const pm = at(j - 1), p0 = at(j), p1 = at(j + 1), p2 = at(j + 2);
+						const lin = p0 + (p1 - p0) * s;
+						const m0 = bil * (p1 - pm) * .5, m1 = bil * (p2 - p0) * .5, s2 = s * s, s3 = s2 * s;
+						let y = lin + ((2 * s3 - 3 * s2 + 1) * p0 + (s3 - 2 * s2 + s) * m0 + (-2 * s3 + 3 * s2) * p1 + (s3 - s2) * m1 - lin) * cur;
+						const spread = (li - mid) * P.spacing * (1 - sync * .85) * (1 + P.fan * 2 * Math.min(1.5, Math.abs(y) / Math.max(P.amp, .001)));
+						if (P.noise > 0) {
+							let nz;
+							if (WR) {
+								const th = u * Math.PI * 2, R1 = A * 1.5 / (Math.PI * 2);
+								nz = noise.n3(Math.cos(th) * R1 + this.seeds[li % 80], Math.sin(th) * R1, this.nt * .5 + li * .3);
+							} else nz = noise.n2(u * A * 1.5 + this.seeds[li % 80], this.nt * .5 + li * .3);
+							y += nz * P.noise * .35 * Math.max(P.amp, .05);
+						}
+						pts[k * 2] = u;
+						pts[k * 2 + 1] = P.baseY + y + spread;
+					}
+					polys.push({
+						pts,
+						ci: li,
+						alpha: null,
+						w: lw
+					});
+					if (P.collider) for (let k = 0; k < M; k++) {
+						const vy = prev && dt > 0 ? (pts[k * 2 + 1] - prev[k * 2 + 1]) / dt : 0;
+						col.push(pts[k * 2] * A, pts[k * 2 + 1], pts[k * 2 + 2] * A, pts[k * 2 + 3], 0, vy);
+					}
+					this.prevY[li] = pts;
+				}
 			},
 			spawnDrop(P, pos) {
 				const r = this.rng, dir = P.flowDir || "down";
@@ -5394,7 +5667,8 @@ modules.line = {
 				const A = engine.aspect, n = engine.project.faces, WR = !!engine.project.wrap;
 				const polys = [];
 				const col = [];
-				if (P.mode === "eq" && P.eqStyle !== "classic") this.buildDance(P, dt, polys, col);
+				if (P.mode === "eq" && P.eqStyle === "points") this.buildPoints(P, dt, polys, col);
+				else if (P.mode === "eq" && P.eqStyle !== "classic") this.buildDance(P, dt, polys, col);
 				else if (P.mode === "eq") {
 					const counts = String(P.faceCounts).split(/[\s,]+/).map(Number).filter((v) => !isNaN(v));
 					const M = Math.min(900, Math.max(120, Math.round(120 * A)));
@@ -5448,7 +5722,7 @@ modules.line = {
 						if (hd - tl <= 1e-5) continue;
 						const fadeMul = s.arrived ? Math.max(0, 1 - s.fadeT / fadeTime) : 1;
 						if (fadeMul <= .002) continue;
-						const segN = Math.max(6, Math.round((hd - tl) * A * 40));
+						const segN = P.join === "legacy" ? Math.max(6, Math.round((hd - tl) * A * 40)) : Math.min(600, Math.max(8, Math.round((hd - tl) * A * 120)));
 						const pts = new Float32Array((segN + 1) * 2), al = new Float32Array(segN + 1);
 						for (let k = 0; k <= segN; k++) {
 							const d = tl + (hd - tl) * k / segN, u = d / span;
@@ -5542,23 +5816,44 @@ modules.line = {
 					const sx = kind === "shadow" ? P.shadowX / docW : 0, sy = kind === "shadow" ? P.shadowY / docH : 0;
 					for (const p of polys) {
 						const pts = p.pts, m = pts.length / 2;
+						const dir = new Float32Array(Math.max(0, m - 1) * 2);
+						for (let k = 0; k < m - 1; k++) {
+							const ddx = (pts[k * 2 + 2] - pts[k * 2]) * docW, ddy = (pts[k * 2 + 3] - pts[k * 2 + 1]) * docH, l = Math.hypot(ddx, ddy);
+							if (Math.abs(pts[k * 2 + 2] - pts[k * 2]) > .5 || l < 1e-6) continue;
+							dir[k * 2] = ddx / l;
+							dir[k * 2 + 1] = ddy / l;
+						}
+						const has = (k) => k >= 0 && k < m - 1 && (dir[k * 2] !== 0 || dir[k * 2 + 1] !== 0);
+						const legacy = P.join === "legacy";
 						let along = 0;
 						for (let k = 0; k < m - 1; k++) {
 							const x0 = pts[k * 2], y0 = pts[k * 2 + 1], x1 = pts[k * 2 + 2], y1 = pts[k * 2 + 3];
 							const segLen = Math.hypot((x1 - x0) * docW, (y1 - y0) * docH);
-							if (Math.abs(x1 - x0) > .5) {
+							if (legacy ? Math.abs(x1 - x0) > .5 : !has(k)) {
 								along += segLen;
 								continue;
 							}
-							const a = (p.alpha ? p.alpha[k + 1] : 1) * P.intensity * alphaMul;
-							if (a < .003) {
+							const mul = P.intensity * alphaMul;
+							let a0 = (p.alpha ? p.alpha[k] : 1) * mul, a1 = (p.alpha ? p.alpha[k + 1] : 1) * mul;
+							if (legacy) a0 = a1;
+							if (Math.max(a0, a1) < .003) {
 								along += segLen;
 								continue;
 							}
-							if (kind === "shadow") sg.push(x0 + sx, y0 + sy + dy, x1 + sx, y1 + sy + dy, P.core * p.w, P.shadowBlur, 0, 0, 0, a * P.shadow, 0, 6, along, 0);
+							let t0x = 0, t0y = 0, t1x = 0, t1y = 0;
+							if (!legacy && has(k - 1)) {
+								t0x = (dir[k * 2 - 2] + dir[k * 2]) / docW;
+								t0y = (dir[k * 2 - 1] + dir[k * 2 + 1]) / docH;
+							}
+							if (!legacy && has(k + 1)) {
+								t1x = (dir[k * 2] + dir[k * 2 + 2]) / docW;
+								t1y = (dir[k * 2 + 1] + dir[k * 2 + 3]) / docH;
+							}
+							const aE = legacy ? -1 : a1;
+							if (kind === "shadow") sg.push(x0 + sx, y0 + sy + dy, x1 + sx, y1 + sy + dy, P.core * p.w, P.shadowBlur, 0, 0, 0, a0 * P.shadow, 0, 6, along, 0, t0x, t0y, t1x, t1y, legacy ? -1 : a1 * P.shadow);
 							else {
 								const c = colorOf(p, (x0 + x1) * .5, depthF);
-								sg.push(x0, y0 + dy, x1, y1 + dy, P.core * p.w, P.halo * p.w, c[0], c[1], c[2], a, P.white, style, along, P.bloom);
+								sg.push(x0, y0 + dy, x1, y1 + dy, P.core * p.w, P.halo * p.w, c[0], c[1], c[2], a0, P.white, style, along, P.bloom, t0x, t0y, t1x, t1y, aE);
 							}
 							along += segLen;
 						}
@@ -6107,7 +6402,7 @@ modules.surface = {
 			label: "면 폭(간격 대비)",
 			type: "range",
 			min: .05,
-			max: 3,
+			max: 4,
 			step: .01,
 			default: .7,
 			group: "세로 면",
@@ -6629,25 +6924,17 @@ modules.surface = {
         float a = 6.2831853 * (kx * x0 - drift);
         float sa = sin(a), ca = cos(a);
         return (c1.x * e1 + c1.y * e2 + c1.z * e3) * sa + (c2.x * e1 + c2.y * e2 + c2.z * e3) * ca; }
-      void main(){
-        float span = spanR - spanL; if (top <= bottom || span <= 0.0) { frag = vec4(0.0); return; }
-        float ys = (uv.y - bottom) / (top - bottom);
-        if (ys < -0.02 || ys > 1.02) { frag = vec4(0.0); return; }
-        float yc = clamp(ys, 0.0, 1.0);
-        float yfade = smoothstep(-0.02, 0.03, ys) * smoothstep(-0.02, 0.03, 1.0 - ys);
-        float x0 = uv.x;
-        for (int it = 0; it < 7; it++) x0 = uv.x - D(x0, yc);
-        float q = (x0 - spanL) / span * n;
-        bool full = wrap > 0.5 && span > 0.999;
-        if (full) q = mod(q, n); else if (q < 0.0 || q >= n) { frag = vec4(0.0); return; }
-        float i = floor(q), f = fract(q);
+      // 면 하나(슬롯 i)의 색 — 면 폭이 1보다 크면 이웃 슬롯까지 넓어져 겹친다
+      vec4 shadeStrip(float i, float q, float fq, float yc, float yfade){
+        float span = spanR - spanL;
         float back = mod(i, 2.0) * depthVar;
         float wv = 1.0 - widthVar * hash12(vec2(i, 5.3)) * 0.8;
-        float wi = clamp(width, 0.05, 1.0) * wv * (1.0 - back * 0.3);
-        float s = (f - 0.5) * 2.0;                 // -1..1 across the slot
+        float wi = clamp(width, 0.05, 4.0) * wv * (1.0 - back * 0.3);
+        float s = (q - i - 0.5) * 2.0;             // -1..1 across the own slot (beyond → neighbouring slots when width > 1)
         float d = abs(s) / wi;
-        float aa = fwidth(q) * 2.0 / wi + 1e-4;
-        if (d > 1.0 + aa * 2.0) { frag = vec4(0.0); return; }
+        float sb = s / max(wi, 1.0);               // 면 몸통 안 위치(-1..1) — 폭 1 이하는 예전과 같음
+        float aa = fq * 2.0 / wi + 1e-4;
+        if (d > 1.0 + aa * 2.0) return vec4(0.0);
         // per-strip colour character: start offset, speed, direction, gradient length
         float hO = hash12(vec2(i, 7.7)), hS = hash12(vec2(i, 4.4)), hR = hash12(vec2(i, 8.8)), hL = hash12(vec2(i, 6.1));
         float spd = (1.0 + cfvar * (hS * 2.0 - 1.0) * 0.9) * (hR < crev ? -1.0 : 1.0);
@@ -6655,7 +6942,7 @@ modules.surface = {
         float sc = cscale * (1.0 + csvar * (hL * 2.0 - 1.0) * 0.7);
         float off = mix(i / n * 0.35, hO, cspread);
         float t = gradDir < 0.5 ? off + (1.0 - yc) * 0.75 * sc + flow
-                : gradDir < 1.5 ? mix(i / n * sc, hO, cspread) + s * 0.08 + flow
+                : gradDir < 1.5 ? mix(i / n * sc, hO, cspread) + sb * 0.08 + flow
                 : mix((spanL + (i + 0.5) / n * span) * sc, hO, cspread) + yc * 0.15 * sc + flow;
         vec3 c;
         if (ncol < 0.5) c = ramp(t, 1.0);
@@ -6671,14 +6958,40 @@ modules.surface = {
           float tw = 0.5 + 0.5 * sin(yc * 3.3 + hL * 6.283 + T * 0.25 * (0.6 + hS));
           c *= mix(1.0, 0.45 + 0.85 * tw, tdepth);
         }
-        float shade = 1.0 - 0.35 * s * s;            // soft cylindrical body
+        float shade = 1.0 - 0.35 * sb * sb;            // soft cylindrical body
         c *= shade * (1.0 - back * 0.45) * (0.85 + 0.3 * hash12(vec2(i, 2.1)));
         c += vec3(1.0) * rim * smoothstep(0.78, 0.98, d) * 0.55 * (1.0 - back * 0.5);
         float sh = yc - fract(T * 0.05 * (0.7 + hash12(vec2(i, 3.7))) + hash12(vec2(i, 9.1)));
         c += vec3(1.0) * sheen * exp(-sh * sh * 90.0) * 0.4;
         c = grade(c);
         float a = opacity * (1.0 - smoothstep(1.0 - aa * 1.5, 1.0 + aa * 0.5, d)) * yfade * (1.0 - back * 0.2);
-        frag = vec4(c * a, a); }`);
+        return vec4(c * a, a);
+      }
+      void main(){
+        float span = spanR - spanL; if (top <= bottom || span <= 0.0) { frag = vec4(0.0); return; }
+        float ys = (uv.y - bottom) / (top - bottom);
+        if (ys < -0.02 || ys > 1.02) { frag = vec4(0.0); return; }
+        float yc = clamp(ys, 0.0, 1.0);
+        float yfade = smoothstep(-0.02, 0.03, ys) * smoothstep(-0.02, 0.03, 1.0 - ys);
+        float x0 = uv.x;
+        for (int it = 0; it < 7; it++) x0 = uv.x - D(x0, yc);
+        float q = (x0 - spanL) / span * n;
+        bool full = wrap > 0.5 && span > 0.999;
+        if (full) q = mod(q, n); else if (q < -2.0 || q >= n + 2.0) { frag = vec4(0.0); return; }
+        float fq = fwidth(q), i0 = floor(q);
+        // 겹침 순서: 뒤로 보낸 면(홀수, 앞뒤 깊이 차) 먼저, 그다음 앞 면 — 같은 깊이는 왼쪽 → 오른쪽
+        vec4 acc = vec4(0.0);
+        for (int pass = 0; pass < 2; pass++) {
+          for (int k = -2; k <= 2; k++) {
+            float i = i0 + float(k), ii = i;
+            if (full) ii = mod(i, n); else if (i < 0.0 || i >= n) continue;
+            bool isBack = mod(ii, 2.0) > 0.5 && depthVar > 0.0;
+            if ((pass == 0) != isBack) continue;
+            vec4 c = shadeStrip(ii, q - i + ii, fq, yc, yfade);
+            acc = c + acc * (1.0 - c.a);
+          }
+        }
+        frag = acc; }`);
 		return {
 			reset(rng, P) {
 				this.rng = rng;
@@ -6786,7 +7099,7 @@ modules.surface = {
 					draw(gl, elastic, target, Object.assign(common, {
 						T: this.time,
 						n: Math.round(P.count),
-						width: Math.min(1, P.width),
+						width: P.width,
 						widthVar: P.widthVar ?? .35,
 						spanL: P.spanL,
 						spanR: P.spanR,
@@ -13176,6 +13489,8 @@ Object.assign(RL, { ROBOT_MESH });
 	const L = (type, o, params, react, keys) => {
 		const l = newLayer(type, o);
 		Object.assign(l.params, params || {});
+		const M = modules[type];
+		if (M && M.migrate) M.migrate(l.params, params || {});
 		Object.assign(l.react, react || {});
 		if (keys) l.keys = keys;
 		return l;
@@ -18097,6 +18412,10 @@ var menus = {
 					fn: () => A.openAct()
 				},
 				{
+					label: "씬 가져오기 — 다른 액트·프로젝트를 씬 백업 뒤에 붙이기…",
+					fn: () => A.importScenes()
+				},
+				{
 					label: "액트 저장 (씬 묶음)…",
 					fn: () => A.saveAct()
 				},
@@ -18457,7 +18776,7 @@ var menus = {
 		const T = {
 			usage: ["사用법".replace("用", "용"), `
 <h4>3층 구조</h4><p>왼쪽에서 레이어(1층 형태)를 쌓고, 오른쪽 인스펙터에서 물성·빛(2층)과 마커 반응(3층)을 조정합니다. 레이어 합성은 일반·더하기·스크린·곱하기·하드라이트 등 10종.</p>
-<h4>씬 백업과 액트</h4><p><b>Ctrl+S</b>를 누르면 현재 상태가 화면 하단 '씬 백업' 줄에 썸네일 아이콘으로 쌓입니다. 아이콘을 클릭하면 그 씬을 불러오고, PageUp/PageDown으로 순서대로 넘겨볼 수 있습니다. 우클릭으로 이름 바꾸기·덮어쓰기·순서 이동·삭제. <b>액트 저장</b>은 모든 씬을 한 파일(.rlab-act.json)로 묶어 저장합니다.</p>
+<h4>씬 백업과 액트</h4><p><b>Ctrl+S</b>를 누르면 현재 상태가 화면 하단 '씬 백업' 줄에 썸네일 아이콘으로 쌓입니다. 아이콘을 클릭하면 그 씬을 불러오고, PageUp/PageDown으로 순서대로 넘겨볼 수 있습니다. 우클릭으로 이름 바꾸기·덮어쓰기·순서 이동·삭제. <b>액트 저장</b>은 모든 씬을 한 파일(.rlab-act.json)로 묶어 저장합니다. <b>+ 가져오기</b>는 다른 액트·프로젝트 파일의 씬을 지금 씬 백업 <b>뒤에 붙입니다</b> — 지금 작업과 씬 백업은 그대로입니다(여러 파일을 한 번에 고를 수 있음).</p>
 <h4>되돌리기</h4><p>Ctrl+Z 최대 10단계, Ctrl+Y(또는 Ctrl+Shift+Z) 다시 실행. 프리셋·씬 불러오기도 되돌릴 수 있습니다.</p>
 <h4>키프레임 편집(타임라인)</h4><p>인스펙터의 ◆로 현재 시간에 키프레임을 추가하고, 하단 타임라인에서 직접 편집합니다: 키프레임을 <b>드래그해 이동</b>, 빈 곳을 <b>드래그해 사각형 다중 선택</b>(Shift로 추가), <b>더블클릭·우클릭으로 삭제</b>, Delete로 선택 삭제, <b>Ctrl+C/Ctrl+V로 복사·재생헤드 위치에 붙여넣기</b>. 선택한 키프레임은 하늘색으로 표시됩니다.</p>
 <h4>미리보기 확대</h4><p>마우스 휠로 커서 위치 중심 확대·축소, 휠 버튼 드래그 또는 Alt+드래그로 이동, 더블클릭으로 맞춤.</p>
@@ -18478,7 +18797,7 @@ var menus = {
 <p>표시 그룹의 체크박스로 심벌·노트·이펙트를 각각 켜고 끕니다. 심벌·노트·이펙트는 이미지(PNG)나 짧은 영상(MP4/WebM)으로 바꿀 수 있습니다 — 영상은 최대 48프레임 아틀라스로 변환되어 저장되며, 검은 배경은 '검정=투명'으로 처리됩니다.</p>
 <p>추천 조합: 아래에 <b>라인 → 비(rain)</b> 레이어(세로로 쏟아지는 네온선), 위에 리듬게임 레이어. 프리셋 '리듬게임 인게임'을 참고하세요.</p>
 <h4>오브젝트 유영 레이어</h4><p>오브젝트가 화면 하단 바깥에서 태어나 부력·중력·저항을 받아 위로 떠오르고, 마커마다 <b>터지는 비율</b>만큼(일부 ↔ 전체) 팡 터지며 사라집니다. 크기·편차·원근감·좌우 운동 폭/빈도·바람·회전·서로 부딪힘 조절. 기본은 징·북·장구·꽹과리·기타 라인아트이며 이미지/영상을 여러 개 첨부할 수 있습니다.</p>`],
-			about: ["RESONANCE LAB 정보", `<p><b>RESONANCE LAB v0.5.9</b> — 2027 베오그라드 엑스포 한국관 공연 영상용 AE 리소스 시뮬레이터.</p><p>독자 구현(clean-room). 결정론적 프레임 시계: 같은 프로젝트·Seed면 언제나 같은 프레임.</p><p>오픈소스: mp4-muxer (MIT)${this.native ? ", FFmpeg (LGPL/GPL, 데스크톱 번들)" : ""}.</p><p><b>라이센스: 퍼블릭 도메인 (Public Domain)</b> · 저작권을 포기하여 누구나 자유롭게 사용·수정·배포할 수 있습니다. (포함 오픈소스는 위 각 라이선스를 따릅니다.)</p>`]
+			about: ["RESONANCE LAB 정보", `<p><b>RESONANCE LAB v0.6.0</b> — 2027 베오그라드 엑스포 한국관 공연 영상용 AE 리소스 시뮬레이터.</p><p>독자 구현(clean-room). 결정론적 프레임 시계: 같은 프로젝트·Seed면 언제나 같은 프레임.</p><p>오픈소스: mp4-muxer (MIT)${this.native ? ", FFmpeg (LGPL/GPL, 데스크톱 번들)" : ""}.</p><p><b>라이센스: 퍼블릭 도메인 (Public Domain)</b> · 저작권을 포기하여 누구나 자유롭게 사용·수정·배포할 수 있습니다. (포함 오픈소스는 위 각 라이선스를 따릅니다.)</p>`]
 		}[which];
 		$("#helpTitle").textContent = T[0];
 		$("#helpBody").innerHTML = T[1];
@@ -18886,6 +19205,17 @@ var shelf = {
 			e.target.value = "";
 			if (f) this.loadAct(await f.text(), f.name);
 		});
+		$("#shImport").addEventListener("click", () => this.importScenes());
+		$("#fileImport").addEventListener("change", async (e) => {
+			const fs = [...e.target.files];
+			e.target.value = "";
+			const items = [];
+			for (const f of fs) items.push({
+				text: await f.text(),
+				name: f.name
+			});
+			if (items.length) this.appendScenes(items);
+		});
 		$("#shelfList").addEventListener("wheel", (e) => {
 			if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
 				e.preventDefault();
@@ -19089,6 +19419,98 @@ var shelf = {
 		} catch (err) {
 			alert("파일을 읽을 수 없습니다: " + err.message);
 		}
+	},
+	async importScenes() {
+		if (!this.native) {
+			$("#fileImport").click();
+			return;
+		}
+		try {
+			const r = await this.native.openProject();
+			if (r) this.appendScenes([{
+				text: r.text,
+				name: r.path
+			}]);
+		} catch (err) {
+			alert("파일을 읽을 수 없습니다: " + err.message);
+		}
+	},
+	async thumbOf(project, frame) {
+		const P = this.normalize(JSON.parse(JSON.stringify(project)));
+		const E = new Engine(document.createElement("canvas"));
+		try {
+			E.scale = Math.min(1, 480 / (P.width || 1920));
+			E.load(P);
+			await E.assetsReady();
+			E.reset();
+			const f = Math.max(1, Math.min(frame, Math.round(P.duration * P.fps)));
+			while (E.frame < f) E.stepFrame();
+			E.render();
+			E.present();
+			const c = document.createElement("canvas"), a = E.canvas.width / E.canvas.height;
+			c.width = 240;
+			c.height = Math.max(24, Math.round(240 / a));
+			const g = c.getContext("2d");
+			g.fillStyle = "#000";
+			g.fillRect(0, 0, c.width, c.height);
+			g.drawImage(E.canvas, 0, 0, c.width, c.height);
+			return c.toDataURL("image/jpeg", .8);
+		} finally {
+			const x = E.gl.getExtension("WEBGL_lose_context");
+			if (x) x.loseContext();
+		}
+	},
+	async appendScenes(items) {
+		const add = [], bad = [];
+		for (const it of items) {
+			const base = String(it.name || "").split(/[\\/]/).pop().replace(/\.(rlab-act\.)?json$/i, "").replace(/\.rlab$/i, "");
+			let o;
+			try {
+				o = JSON.parse(it.text);
+			} catch (e) {
+				bad.push(base);
+				continue;
+			}
+			if (o && o.type === "rlab-act" && Array.isArray(o.scenes)) {
+				for (const s of o.scenes) if (s && s.project && Array.isArray(s.project.layers)) add.push(JSON.parse(JSON.stringify(s)));
+			} else if (o && Array.isArray(o.layers)) {
+				this.toast("가져오는 중 — 썸네일 만드는 중…", 1500);
+				const fps = o.fps || 30, frame = Math.round(Math.min(2, (o.duration || 4) / 2) * fps);
+				let thumb = "";
+				try {
+					thumb = await this.thumbOf(o, frame);
+				} catch (e) {
+					report("warn", "가져오기 썸네일 실패", e);
+				}
+				add.push({
+					name: o.name || base || "가져온 씬",
+					time: Date.now(),
+					frame,
+					thumb,
+					project: o
+				});
+			} else bad.push(base);
+		}
+		if (!add.length) {
+			alert("가져올 씬이 없습니다" + (bad.length ? " (RESONANCE LAB 액트·프로젝트 파일이 아님: " + bad.join(", ") + ")" : ""));
+			return;
+		}
+		for (const s of add) {
+			let n = 1;
+			const b = s.name || "씬";
+			s.name = b;
+			while (this.shelf.some((x) => x.name === s.name)) s.name = b + " " + ++n;
+			this.shelf.push(s);
+		}
+		this.persistShelf();
+		this.renderShelf();
+		const list = $("#shelfList");
+		if (list.lastElementChild) list.lastElementChild.scrollIntoView({
+			block: "nearest",
+			inline: "end"
+		});
+		report("info", "씬 가져오기", add.length + "개");
+		this.toast("씬 " + add.length + "개를 뒤에 붙였습니다 (지금 " + this.shelf.length + "개)" + (bad.length ? " · 읽지 못한 파일 " + bad.length + "개" : ""), 3e3);
 	},
 	loadAct(text, name) {
 		let o;
@@ -19374,6 +19796,8 @@ var App = class {
 			const fresh = newLayer(l.type);
 			const out = Object.assign(fresh, l);
 			out.params = Object.assign(newLayer(l.type).params, l.params || {});
+			const mod = modules[l.type];
+			if (mod.migrate) mod.migrate(out.params, l.params || {});
 			out.react = Object.assign(defaultReact(), l.react || {});
 			out.keys = l.keys || {};
 			return out;
@@ -20018,7 +20442,7 @@ body.resizing *{cursor:inherit!important}
 <body>
 <nav id="menubar"></nav>
 <header id="top">
-  <div class="brand"><span class="mark"></span><b>RESONANCE LAB</b><i id="ver">v0.5.9</i></div>
+  <div class="brand"><span class="mark"></span><b>RESONANCE LAB</b><i id="ver">v0.6.0</i></div>
   <input id="projName" class="name" spellcheck="false" title="프로젝트 이름(파일명에 사용)">
   <label class="fld">씬 프리셋<select id="preset"></select></label>
   <label class="fld">해상도<select id="size">
@@ -20139,12 +20563,14 @@ body.resizing *{cursor:inherit!important}
     <button id="shPrev" class="ic" title="이전 씬 (PageUp)">◀</button><button id="shNext" class="ic" title="다음 씬 (PageDown)">▶</button>
     <button id="shAdd" title="현재 상태를 새 씬으로 백업 (Ctrl+S)">+ 백업</button>
     <button id="shSaveAct" title="모든 씬을 하나의 액트 파일로 저장">액트 저장</button>
-    <button id="shOpenAct" title="액트 파일 열기">액트 열기</button>
+    <button id="shOpenAct" title="액트 파일 열기 — 지금 씬 백업을 그 액트로 바꿈">액트 열기</button>
+    <button id="shImport" title="다른 액트·프로젝트 파일의 씬을 지금 씬 백업 뒤에 붙이기 (지금 작업은 그대로)">+ 가져오기</button>
     <span id="shInfo" class="note"></span>
   </div>
   <div id="shelfList"></div>
 </div>
 <input id="fileAct" type="file" accept=".json" class="hidden">
+<input id="fileImport" type="file" accept=".json" multiple class="hidden">
 <input id="fileAsset" type="file" accept="image/*,video/*" class="hidden">
 <div id="ctx" class="hidden"></div>
 <div id="toast" class="hidden"></div>

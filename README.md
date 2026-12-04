@@ -70,7 +70,7 @@ bash tools/build_portable.sh   # → dist/public/RESONANCE_LAB_v<버전>_portabl
 ### 회귀 검사
 
 ```bash
-npm test               # 빌드 → 린트 → 타입 → 스키마 → 데스크톱 → 화면 → 회귀(프리셋 14개 + 리듬 다중참여 케이스 × 3시점 = 45장)
+npm test               # 빌드 → 린트 → 타입 → 스키마 → 데스크톱 → 화면 → 회귀(프리셋 14개 + 리듬·라인·면 추가 케이스 × 3시점 = 54장)
 npm run test:update    # 기준 프레임 다시 저장 — 의도한 화면 변경일 때만
 ```
 

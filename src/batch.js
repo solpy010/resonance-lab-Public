@@ -102,7 +102,11 @@ export const LINE_STYLES = { neon: 0, tube: 1, ribbon: 2, brush: 3, flat: 4, bea
 export const SegBatch = class {
   constructor(gl, max) {
     this.gl = gl; this.max = max; this.n = 0;
-    this.stride = 16; // x0,y0,x1,y1 | core,halo,r,g | b,a,white,style | along0, light, pad, pad
+    // x0,y0,x1,y1 | core,halo,r,g | b,a,white,style | along0, light, aEnd, pad | t0x,t0y,t1x,t1y
+    // t0/t1: 이음점 접선(문서 px). 주면 이웃 선분과 이음점의 이등분선으로 영역을 나눠 겹쳐 그리지 않는다
+    //        (이음점마다 빛이 두 번 더해져 구슬처럼 보이는 것 방지). 0 이면 둥근 끝(예전 방식).
+    // aEnd: 선분 끝 불투명도(≥0 이면 시작→끝으로 부드럽게 바뀜). 음수면 시작과 같음.
+    this.stride = 20;
     this.data = new Float32Array(max * this.stride);
     const vs = `#version 300 es
     layout(location=0) in vec2 p;
@@ -110,8 +114,9 @@ export const SegBatch = class {
     layout(location=2) in vec4 a1;
     layout(location=3) in vec4 a2;
     layout(location=4) in vec4 a3;
+    layout(location=5) in vec4 a4;
     uniform vec2 res; uniform float pxScale;
-    out vec2 d; out float L; out vec4 col; out vec4 prm; out vec2 extra; out float vext;
+    out vec2 d; out float L; out vec4 col; out vec4 prm; out vec2 extra; out float vext; out vec4 tj; out float aEnd;
     void main(){
       vec2 P0 = a0.xy*res, P1 = a0.zw*res;
       vec2 dir = P1-P0; float len = max(length(dir), 1e-4); dir/=len;
@@ -121,17 +126,23 @@ export const SegBatch = class {
       float t = p.x*0.5+0.5;
       vec2 pos = mix(P0 - dir*ext, P1 + dir*ext, t) + nrm * p.y * ext;
       d = vec2(mix(-ext, len+ext, t), p.y*ext); L = len;
-      col = vec4(a1.zw, a2.x, a2.y); prm = vec4(core, halo, a2.z, a2.w); extra = vec2(a3.x*pxScale, a3.y);
+      col = vec4(a1.zw, a2.x, a2.y); prm = vec4(core, halo, a2.z, a2.w); extra = vec2(a3.x*pxScale, a3.y); aEnd = a3.z;
+      vec2 t0 = a4.xy * res, t1 = a4.zw * res;   // 이음점 접선 → 이 선분의 좌표(길이 방향, 폭 방향)로
+      t0 = dot(t0, t0) > 1e-12 ? normalize(t0) : vec2(0.0); t1 = dot(t1, t1) > 1e-12 ? normalize(t1) : vec2(0.0);
+      tj = vec4(dot(t0, dir), dot(t0, nrm), dot(t1, dir), dot(t1, nrm));
       gl_Position = vec4(pos/res*2.0-1.0, 0.0, 1.0);
     }`;
     const fs = `#version 300 es
     precision highp float;
-    in vec2 d; in float L; in vec4 col; in vec4 prm; in vec2 extra; in float vext; out vec4 frag;
+    in vec2 d; in float L; in vec4 col; in vec4 prm; in vec2 extra; in float vext; in vec4 tj; in float aEnd; out vec4 frag;
     float h1(vec2 p){ vec3 p3 = fract(vec3(p.xyx)*.1031); p3 += dot(p3, p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
     float vn(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
       return mix(mix(h1(i),h1(i+vec2(1,0)),u.x), mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),u.x), u.y); }
     void main(){
       float core = max(prm.x, 0.5), halo = prm.y, white = prm.z, style = prm.w;
+      // 이음점 이등분선 바깥(이웃 선분 몫)은 그리지 않음 → 이음점에서 빛이 겹치지 않는다
+      if (dot(tj.xy, tj.xy) > 0.25 && dot(d, tj.xy) < 0.0) discard;
+      if (dot(tj.zw, tj.zw) > 0.25 && dot(vec2(d.x - L, d.y), tj.zw) >= 0.0) discard;
       float along = clamp(d.x, 0.0, L);
       float dist = length(vec2(d.x-along, d.y));
       float hw = core*0.5;
@@ -142,7 +153,7 @@ export const SegBatch = class {
       float endx = max(max(-d.x, d.x - L), 0.0);
       float win = (1.0 - smoothstep(vext*0.74, vext*0.99, abs(d.y))) * (1.0 - smoothstep(vext*0.74, vext*0.99, endx));
       glowH *= win;
-      vec3 c = col.rgb; float A = col.a;
+      vec3 c = col.rgb; float A = aEnd >= 0.0 ? mix(col.a, aEnd, along / max(L, 1e-4)) : col.a;
       vec3 rgb; float a;
       if (style < 0.5) {            // neon: white-hot core + coloured halo
         rgb = mix(c, vec3(1.0), white*inside); a = clamp(inside + glowH*0.85, 0.0, 1.0);
@@ -195,7 +206,7 @@ export const SegBatch = class {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.ib);
     gl.bufferData(gl.ARRAY_BUFFER, this.data.byteLength, gl.DYNAMIC_DRAW);
     const B = this.stride * 4;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       gl.enableVertexAttribArray(1 + i);
       gl.vertexAttribPointer(1 + i, 4, gl.FLOAT, false, B, i * 16);
       gl.vertexAttribDivisor(1 + i, 1);
@@ -203,12 +214,13 @@ export const SegBatch = class {
     gl.bindVertexArray(null);
   }
   begin() { this.n = 0; }
-  push(x0, y0, x1, y1, core, halo, r, g, b, a, white, style, along0, bloom) {
+  push(x0, y0, x1, y1, core, halo, r, g, b, a, white, style, along0, bloom, t0x, t0y, t1x, t1y, aEnd) {
     if (this.n >= this.max) return;
     const o = this.n++ * this.stride, d = this.data;
     d[o] = x0; d[o + 1] = y0; d[o + 2] = x1; d[o + 3] = y1; d[o + 4] = core; d[o + 5] = halo;
     d[o + 6] = r; d[o + 7] = g; d[o + 8] = b; d[o + 9] = a; d[o + 10] = white || 0; d[o + 11] = style || 0;
-    d[o + 12] = along0 || 0; d[o + 13] = bloom || 0; d[o + 14] = 0; d[o + 15] = 0;
+    d[o + 12] = along0 || 0; d[o + 13] = bloom || 0; d[o + 14] = aEnd ?? -1; d[o + 15] = 0;
+    d[o + 16] = t0x || 0; d[o + 17] = t0y || 0; d[o + 18] = t1x || 0; d[o + 19] = t1y || 0;
   }
   flush(target, docW, blend) {
     const gl = this.gl;

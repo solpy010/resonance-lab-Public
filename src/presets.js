@@ -8,6 +8,8 @@ import * as registry from './core/registry.js';
   const L = (type, o, params, react, keys) => {
     const l = eng.newLayer(type, o);
     Object.assign(l.params, params || {});
+    const M = registry.modules[type];
+    if (M && M.migrate) M.migrate(l.params, params || {});   // 프리셋은 만들 당시 모양 그대로 (새 항목은 예전 값으로)
     Object.assign(l.react, react || {});
     if (keys) l.keys = keys;
     return l;

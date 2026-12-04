@@ -167,6 +167,46 @@ await step('알림·우클릭 메뉴·도움말', async () => {
   return true;
 });
 
+await step('씬 가져오기: 액트·프로젝트를 씬 백업 뒤에 붙이기 (지금 작업 그대로)', async () => {
+  const A = window.app, R = window.RL;
+  A.shelf = []; A.shelfActive = -1; A.shelfSave();
+  const before = JSON.stringify(A.project), n0 = A.shelf.length;
+  const act = { type: 'rlab-act', version: 1, scenes: [A.shelf[0], Object.assign({}, A.shelf[0], { name: '둘째' })] };
+  const proj = R.presets.s1_2.make(); proj.name = '가져온 프로젝트';
+  await A.appendScenes([{ text: JSON.stringify(act), name: 'a.rlab-act.json' }, { text: JSON.stringify(proj), name: 'p.json' }, { text: '{깨짐', name: 'x.json' }]);
+  const last = A.shelf[A.shelf.length - 1];
+  return (A.shelf.length === n0 + 3 && JSON.stringify(A.project) === before && last.name === '가져온 프로젝트' && /^data:image\/jpeg/.test(last.thumb)
+    && new Set(A.shelf.map((x) => x.name)).size === A.shelf.length) || { n: A.shelf.length, names: A.shelf.map((x) => x.name), same: JSON.stringify(A.project) === before, thumb: (last.thumb || '').slice(0, 20) };
+});
+
+await step('라인: 예전 프로젝트는 예전 모양, 새 레이어는 새 방식', async () => {
+  const A = window.app, R = window.RL;
+  const P = A.normalize({ layers: [
+    { id: 'a', type: 'line', params: { mode: 'eq' } }, { id: 'b', type: 'line', params: { mode: 'streak' } },
+    { id: 'c', type: 'line', params: { mode: 'eq', eqStyle: 'points', join: 'seamless' } }] });
+  const fresh = A.normalize({ layers: [Object.assign({}, R.newLayer ? R.newLayer('line') : {}, { id: 'd', type: 'line' })] }).layers[0];
+  const [a, b, c] = P.layers.map((l) => l.params);
+  const ok = a.eqStyle === 'dance' && a.join === 'legacy' && b.join === 'seamless' && c.eqStyle === 'points' && c.join === 'seamless';
+  return ok || { a: [a.eqStyle, a.join], b: b.join, c: [c.eqStyle, c.join], fresh: fresh && fresh.params.eqStyle };
+});
+
+await step('라인 제어점 너울: 박자마다 위·아래가 뒤집히고 그 사이는 부드럽게', async () => {
+  const A = window.app;
+  window.confirm = () => true; A.newProject();
+  A.addLayer('line');
+  const L = A.project.layers[A.project.layers.length - 1];
+  if (L.params.eqStyle !== 'points' || L.params.join !== 'seamless') return 'new layer defaults ' + L.params.eqStyle + ' ' + L.params.join;
+  Object.assign(L.params, { count: 1, noise: 0, ptCount: 5, ptPattern: 'same', bpm: 120, ptGlide: 0.3, ptVar: 0, baseY: 0.5, amp: 0.2 });
+  A.engine.reset();
+  const inst = () => A.engine.layers.find((x) => x.id === L.id).inst;
+  const yMid = () => { const p = inst().polys[0].pts, m = p.length / 2, k = Math.floor(m / 2); return p[k * 2 + 1]; };
+  const ys = [];
+  for (let f = 1; f <= 60; f++) { A.engine.stepFrame(); ys.push(yMid()); }
+  const fps = A.project.fps, at = (t) => ys[Math.round(t * fps) - 1];
+  const up = at(0.45) - 0.5, down = at(0.95) - 0.5, maxJump = Math.max(...ys.slice(1).map((y, i) => Math.abs(y - ys[i])));
+  return (up > 0.15 && down < -0.15 && maxJump < 0.1)   // 0.4 높이를 0.3초 동안 — 한 프레임에 0.1 넘게 튀면 움찔 || { up, down, maxJump };
+});
+
 await step('새 프로젝트 → 프리셋 불러오기', async () => {
   const A = window.app, R = window.RL;
   window.confirm = () => true;

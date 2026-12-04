@@ -56,6 +56,10 @@ const CHROME = process.env.CHROME_PATH || [
 const EXTRA = {
   rg_crowd: { base: 'rg_bass', rhythm: { crowd: 60, crowdRate: 0.6, crowdSync: 0.3, crowdFree: 0.4, fxCat: 'all', sizeRand: 1, sizeVar: 0.8 } },
   rg_classic: { base: 'rg_bass', rhythm: { effectType: 'random', crowd: 20 } },
+  // set: 레이어 종류별로 값 덮어쓰기
+  ln_points: { base: 's1_4', set: { line: { eqStyle: 'points', join: 'seamless', ptCount: 9, ptPattern: 'zigzag', ptBillow: 1.6 } } },   // 리듬선 제어점 너울
+  ln_same: { base: 's1_4', set: { line: { eqStyle: 'points', join: 'seamless', ptPattern: 'same', ptCurve: 0.4, ptSettle: 0.5 } } },
+  sf_wide: { base: 's1_5', set: { surface: { width: 2.6, widthVar: 0.2 } } },                                                           // 면 겹침 (폭 > 1)
 };
 
 async function main() {
@@ -79,7 +83,11 @@ async function main() {
   const render = (k, t) => page.evaluate(async ({ k, t, W, EXTRA }) => {
     const ex = EXTRA[k], key = ex ? ex.base : k;
     const p = RL.presets[key].make();
-    p.layers.forEach((l, i) => { l.id = 'T' + i; if (ex && ex.rhythm && l.type === 'rhythm') Object.assign(l.params, ex.rhythm); });
+    p.layers.forEach((l, i) => {
+      l.id = 'T' + i;
+      if (ex && ex.rhythm && l.type === 'rhythm') Object.assign(l.params, ex.rhythm);
+      if (ex && ex.set && ex.set[l.type]) Object.assign(l.params, ex.set[l.type]);
+    });
     const P = app.normalize(p);
     const E = new RL.Engine(document.createElement('canvas'));
     E.scale = Math.min(1, W / P.width);        // 문서 크기는 그대로, 미리보기처럼 렌더 배율만 낮춤
@@ -130,7 +138,8 @@ async function main() {
   }
   await browser.close();
   if (errors.length) { console.log('페이지 오류:', errors.slice(0, 5)); fail++; }
-  if (UPDATE) { fs.writeFileSync(GOLD, JSON.stringify(next, null, 0)); console.log(`기준 프레임 ${Object.keys(next).length}개 저장 → tests/golden.json`); return; }
+  // --only 와 함께 쓰면 그 케이스만 바꾸고 나머지 기준은 그대로 둔다
+  if (UPDATE) { const out = ONLY ? Object.assign({}, gold, next) : next; fs.writeFileSync(GOLD, JSON.stringify(out, null, 0)); console.log(`기준 프레임 ${Object.keys(next).length}개 갱신 (전체 ${Object.keys(out).length}개) → tests/golden.json`); return; }
   console.log(`\n${cases.length}개 중 실패 ${fail}${LOOSE ? `, 미세 차 통과 ${warn}` : ''}${REPORT ? `, 기준과 다름(보고) ${diffs}` : ''}`);
   process.exit(fail ? 1 : 0);
 }

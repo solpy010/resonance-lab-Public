@@ -59,6 +59,8 @@ export class App {
       const fresh = eng.newLayer(l.type);
       const out = Object.assign(fresh, l);
       out.params = Object.assign(eng.newLayer(l.type).params, l.params || {});
+      const mod = registry.modules[l.type];
+      if (mod.migrate) mod.migrate(out.params, l.params || {});      // 예전 프로젝트: 새로 생긴 항목을 예전 모습에 맞춤
       out.react = Object.assign(eng.defaultReact(), l.react || {});
       out.keys = l.keys || {};
       return out;

@@ -23,7 +23,7 @@ registry.modules.surface = {
     { id: 'edgeFade', when: (P) => P.mode === 'flow', label: '위아래 페이드', type: 'range', min: 0, max: 0.5, step: 0.01, default: 0.08, group: '흐름 면' },
     // strips
     { id: 'count', when: (P) => P.mode !== 'flow', label: '면 개수', type: 'range', min: 1, max: 64, step: 1, default: 24, group: '세로 면' },
-    { id: 'width', when: (P) => P.mode !== 'flow', label: '면 폭(간격 대비)', type: 'range', min: 0.05, max: 3, step: 0.01, default: 0.7, group: '세로 면', key: true },
+    { id: 'width', when: (P) => P.mode !== 'flow', label: '면 폭(간격 대비)', type: 'range', min: 0.05, max: 4, step: 0.01, default: 0.7, group: '세로 면', key: true },
     { id: 'spanL', when: (P) => P.mode !== 'flow', label: '배치 시작(가로 0~1)', type: 'range', min: 0, max: 1, step: 0.01, default: 0, group: '세로 면' },
     { id: 'spanR', when: (P) => P.mode !== 'flow', label: '배치 끝(가로 0~1)', type: 'range', min: 0, max: 1, step: 0.01, default: 1, group: '세로 면' },
     { id: 'bottom', when: (P) => P.mode !== 'flow', label: '면 하단', type: 'range', min: -0.2, max: 1, step: 0.01, default: 0.02, group: '세로 면', key: true },
@@ -141,25 +141,17 @@ registry.modules.surface = {
         float a = 6.2831853 * (kx * x0 - drift);
         float sa = sin(a), ca = cos(a);
         return (c1.x * e1 + c1.y * e2 + c1.z * e3) * sa + (c2.x * e1 + c2.y * e2 + c2.z * e3) * ca; }
-      void main(){
-        float span = spanR - spanL; if (top <= bottom || span <= 0.0) { frag = vec4(0.0); return; }
-        float ys = (uv.y - bottom) / (top - bottom);
-        if (ys < -0.02 || ys > 1.02) { frag = vec4(0.0); return; }
-        float yc = clamp(ys, 0.0, 1.0);
-        float yfade = smoothstep(-0.02, 0.03, ys) * smoothstep(-0.02, 0.03, 1.0 - ys);
-        float x0 = uv.x;
-        for (int it = 0; it < 7; it++) x0 = uv.x - D(x0, yc);
-        float q = (x0 - spanL) / span * n;
-        bool full = wrap > 0.5 && span > 0.999;
-        if (full) q = mod(q, n); else if (q < 0.0 || q >= n) { frag = vec4(0.0); return; }
-        float i = floor(q), f = fract(q);
+      // 면 하나(슬롯 i)의 색 — 면 폭이 1보다 크면 이웃 슬롯까지 넓어져 겹친다
+      vec4 shadeStrip(float i, float q, float fq, float yc, float yfade){
+        float span = spanR - spanL;
         float back = mod(i, 2.0) * depthVar;
         float wv = 1.0 - widthVar * hash12(vec2(i, 5.3)) * 0.8;
-        float wi = clamp(width, 0.05, 1.0) * wv * (1.0 - back * 0.3);
-        float s = (f - 0.5) * 2.0;                 // -1..1 across the slot
+        float wi = clamp(width, 0.05, 4.0) * wv * (1.0 - back * 0.3);
+        float s = (q - i - 0.5) * 2.0;             // -1..1 across the own slot (beyond → neighbouring slots when width > 1)
         float d = abs(s) / wi;
-        float aa = fwidth(q) * 2.0 / wi + 1e-4;
-        if (d > 1.0 + aa * 2.0) { frag = vec4(0.0); return; }
+        float sb = s / max(wi, 1.0);               // 면 몸통 안 위치(-1..1) — 폭 1 이하는 예전과 같음
+        float aa = fq * 2.0 / wi + 1e-4;
+        if (d > 1.0 + aa * 2.0) return vec4(0.0);
         // per-strip colour character: start offset, speed, direction, gradient length
         float hO = hash12(vec2(i, 7.7)), hS = hash12(vec2(i, 4.4)), hR = hash12(vec2(i, 8.8)), hL = hash12(vec2(i, 6.1));
         float spd = (1.0 + cfvar * (hS * 2.0 - 1.0) * 0.9) * (hR < crev ? -1.0 : 1.0);
@@ -167,7 +159,7 @@ registry.modules.surface = {
         float sc = cscale * (1.0 + csvar * (hL * 2.0 - 1.0) * 0.7);
         float off = mix(i / n * 0.35, hO, cspread);
         float t = gradDir < 0.5 ? off + (1.0 - yc) * 0.75 * sc + flow
-                : gradDir < 1.5 ? mix(i / n * sc, hO, cspread) + s * 0.08 + flow
+                : gradDir < 1.5 ? mix(i / n * sc, hO, cspread) + sb * 0.08 + flow
                 : mix((spanL + (i + 0.5) / n * span) * sc, hO, cspread) + yc * 0.15 * sc + flow;
         vec3 c;
         if (ncol < 0.5) c = ramp(t, 1.0);
@@ -183,14 +175,40 @@ registry.modules.surface = {
           float tw = 0.5 + 0.5 * sin(yc * 3.3 + hL * 6.283 + T * 0.25 * (0.6 + hS));
           c *= mix(1.0, 0.45 + 0.85 * tw, tdepth);
         }
-        float shade = 1.0 - 0.35 * s * s;            // soft cylindrical body
+        float shade = 1.0 - 0.35 * sb * sb;            // soft cylindrical body
         c *= shade * (1.0 - back * 0.45) * (0.85 + 0.3 * hash12(vec2(i, 2.1)));
         c += vec3(1.0) * rim * smoothstep(0.78, 0.98, d) * 0.55 * (1.0 - back * 0.5);
         float sh = yc - fract(T * 0.05 * (0.7 + hash12(vec2(i, 3.7))) + hash12(vec2(i, 9.1)));
         c += vec3(1.0) * sheen * exp(-sh * sh * 90.0) * 0.4;
         c = grade(c);
         float a = opacity * (1.0 - smoothstep(1.0 - aa * 1.5, 1.0 + aa * 0.5, d)) * yfade * (1.0 - back * 0.2);
-        frag = vec4(c * a, a); }`);
+        return vec4(c * a, a);
+      }
+      void main(){
+        float span = spanR - spanL; if (top <= bottom || span <= 0.0) { frag = vec4(0.0); return; }
+        float ys = (uv.y - bottom) / (top - bottom);
+        if (ys < -0.02 || ys > 1.02) { frag = vec4(0.0); return; }
+        float yc = clamp(ys, 0.0, 1.0);
+        float yfade = smoothstep(-0.02, 0.03, ys) * smoothstep(-0.02, 0.03, 1.0 - ys);
+        float x0 = uv.x;
+        for (int it = 0; it < 7; it++) x0 = uv.x - D(x0, yc);
+        float q = (x0 - spanL) / span * n;
+        bool full = wrap > 0.5 && span > 0.999;
+        if (full) q = mod(q, n); else if (q < -2.0 || q >= n + 2.0) { frag = vec4(0.0); return; }
+        float fq = fwidth(q), i0 = floor(q);
+        // 겹침 순서: 뒤로 보낸 면(홀수, 앞뒤 깊이 차) 먼저, 그다음 앞 면 — 같은 깊이는 왼쪽 → 오른쪽
+        vec4 acc = vec4(0.0);
+        for (int pass = 0; pass < 2; pass++) {
+          for (int k = -2; k <= 2; k++) {
+            float i = i0 + float(k), ii = i;
+            if (full) ii = mod(i, n); else if (i < 0.0 || i >= n) continue;
+            bool isBack = mod(ii, 2.0) > 0.5 && depthVar > 0.0;
+            if ((pass == 0) != isBack) continue;
+            vec4 c = shadeStrip(ii, q - i + ii, fq, yc, yfade);
+            acc = c + acc * (1.0 - c.a);
+          }
+        }
+        frag = acc; }`);
     const inst = {
       reset(rng, P) { this.rng = rng; this.time = 0; this.kicks = []; this.flowT = 0; this.danceT = 0; this.colT = 0; this.kickEnv = 0; this.kickTgt = 0; this.drT = 0; },
       step(dt, t, evs, P) {
@@ -238,7 +256,7 @@ registry.modules.surface = {
           const gmax = 2 * Math.PI * kx * mag * Math.max(sum, 1e-6);
           const k = gmax > 0.8 ? 0.8 / gmax : 1;
           webgl.draw(gl, elastic, target, Object.assign(common, {
-            T: this.time, n: Math.round(P.count), width: Math.min(1, P.width), widthVar: P.widthVar ?? 0.35, spanL: P.spanL, spanR: P.spanR, bottom: P.bottom, top: P.top,
+            T: this.time, n: Math.round(P.count), width: P.width, widthVar: P.widthVar ?? 0.35, spanL: P.spanL, spanR: P.spanR, bottom: P.bottom, top: P.top,
             depthVar: P.depthVar, gradDir: P.gradDir === 'v' ? 0 : P.gradDir === 'h' ? 1 : 2, rim: P.rim, sheen: P.sheen,
             kx, drift: this.drT, cflow: this.colT, cscale: P.colorScale ?? 1, cspread: P.colorSpread ?? 0.6, cfvar: P.colorFlowVar ?? 0.45, crev: P.colorReverse ?? 0.25, csvar: P.colorScaleVar ?? 0.4, ncol: P.stripColors === 'grad' ? 0 : +(P.stripColors || 1), hold: P.colorHold ?? 0.7, tdepth: P.toneDepth ?? 0.55,
             c1: c1.map(v => v * mag * k), c2: c2.map(v => v * mag * k),

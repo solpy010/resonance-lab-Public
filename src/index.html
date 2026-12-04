@@ -130,12 +130,14 @@
     <button id="shPrev" class="ic" title="이전 씬 (PageUp)">◀</button><button id="shNext" class="ic" title="다음 씬 (PageDown)">▶</button>
     <button id="shAdd" title="현재 상태를 새 씬으로 백업 (Ctrl+S)">+ 백업</button>
     <button id="shSaveAct" title="모든 씬을 하나의 액트 파일로 저장">액트 저장</button>
-    <button id="shOpenAct" title="액트 파일 열기">액트 열기</button>
+    <button id="shOpenAct" title="액트 파일 열기 — 지금 씬 백업을 그 액트로 바꿈">액트 열기</button>
+    <button id="shImport" title="다른 액트·프로젝트 파일의 씬을 지금 씬 백업 뒤에 붙이기 (지금 작업은 그대로)">+ 가져오기</button>
     <span id="shInfo" class="note"></span>
   </div>
   <div id="shelfList"></div>
 </div>
 <input id="fileAct" type="file" accept=".json" class="hidden">
+<input id="fileImport" type="file" accept=".json" multiple class="hidden">
 <input id="fileAsset" type="file" accept="image/*,video/*" class="hidden">
 <div id="ctx" class="hidden"></div>
 <div id="toast" class="hidden"></div>

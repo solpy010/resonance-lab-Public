@@ -45,7 +45,7 @@ jobs:
         run: |
           npm i --no-save --no-audit --no-fund electron@33.2.1
           ELECTRON_PATH="$PWD/node_modules/electron/dist/electron" FFMPEG_PATH="$(which ffmpeg)" xvfb-run -a node tests/desktop_e2e.mjs
-      - name: 회귀 검사 (45장 — 결정론·렌더 이상, 기준 차이는 보고)
+      - name: 회귀 검사 (54장 — 결정론·렌더 이상, 기준 차이는 보고)
         run: RLAB_LOOSE=1 RLAB_GOLDEN=report RLAB_DIFF_DIR=regress-diff node tests/regress.mjs
       - name: 회귀 차이 이미지 올리기
         if: always()

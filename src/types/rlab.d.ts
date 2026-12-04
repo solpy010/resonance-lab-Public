@@ -49,6 +49,8 @@ export interface LayerModule {
   create(engine: any, layer: Layer): LayerInstance;
   /** 레이어별 표현 스타일 목록 (일부 모듈) */
   styles?: any;
+  /** 예전 프로젝트를 열 때: 저장 당시 없던 항목(raw 에 없음)을 예전 모습이 유지되는 값으로 맞춤 */
+  migrate?(params: Record<string, any>, raw: Record<string, any>): void;
 }
 
 export interface Layer {

@@ -4,6 +4,7 @@ import { $, h } from './dom.js';
 import { report } from '../core/report.js';
 import * as exportLib from '../export.js';
 import * as registry from '../core/registry.js';
+import * as eng from '../engine.js';
 
 /** @satisfies {ThisType<import('./App.js').App>} */
 export const shelf = {
@@ -48,6 +49,12 @@ export const shelf = {
     $('#shSaveAct').addEventListener('click', () => this.saveAct());
     $('#shOpenAct').addEventListener('click', () => this.openAct());
     $('#fileAct').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (f) this.loadAct(await f.text(), f.name); });
+    $('#shImport').addEventListener('click', () => this.importScenes());
+    $('#fileImport').addEventListener('change', async e => {
+      const fs = [...e.target.files]; e.target.value = '';
+      const items = []; for (const f of fs) items.push({ text: await f.text(), name: f.name });
+      if (items.length) this.appendScenes(items);
+    });
     $('#shelfList').addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); $('#shelfList').scrollLeft += e.deltaY; } }, { passive: false });
   },
   renderShelf() {
@@ -106,6 +113,56 @@ export const shelf = {
   async openAct() {
     if (!this.native) { $('#fileAct').click(); return; }
     try { const r = await this.native.openProject(); if (r) this.loadAct(r.text, r.path); } catch (err) { alert('파일을 읽을 수 없습니다: ' + err.message); }
+  },
+  // ------------------------------------------------------------ 씬 가져오기 (뒤에 붙이기)
+  // 액트 파일이면 그 안의 씬을 모두, 프로젝트 파일이면 씬 하나로 — 지금 열린 작업과 씬 백업은 그대로 두고 뒤에 붙인다
+  async importScenes() {
+    if (!this.native) { $('#fileImport').click(); return; }
+    try { const r = await this.native.openProject(); if (r) this.appendScenes([{ text: r.text, name: r.path }]); }
+    catch (err) { alert('파일을 읽을 수 없습니다: ' + err.message); }
+  },
+  // 프로젝트 썸네일: 화면과 별도의 엔진으로 그려서 지금 작업 화면은 건드리지 않음
+  async thumbOf(project, frame) {
+    const P = this.normalize(JSON.parse(JSON.stringify(project)));
+    const E = new eng.Engine(document.createElement('canvas'));
+    try {
+      E.scale = Math.min(1, 480 / (P.width || 1920)); E.load(P);
+      await E.assetsReady(); E.reset();
+      const f = Math.max(1, Math.min(frame, Math.round(P.duration * P.fps)));
+      while (E.frame < f) E.stepFrame();
+      E.render(); E.present();
+      const c = document.createElement('canvas'), a = E.canvas.width / E.canvas.height;
+      c.width = 240; c.height = Math.max(24, Math.round(240 / a));
+      const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(E.canvas, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.8);
+    } finally { const x = E.gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); }
+  },
+  async appendScenes(items) {
+    const add = [], bad = [];
+    for (const it of items) {
+      const base = String(it.name || '').split(/[\\/]/).pop().replace(/\.(rlab-act\.)?json$/i, '').replace(/\.rlab$/i, '');
+      let o; try { o = JSON.parse(it.text); } catch (e) { bad.push(base); continue; }
+      if (o && o.type === 'rlab-act' && Array.isArray(o.scenes)) {
+        for (const s of o.scenes) if (s && s.project && Array.isArray(s.project.layers)) add.push(JSON.parse(JSON.stringify(s)));
+      } else if (o && Array.isArray(o.layers)) {
+        this.toast('가져오는 중 — 썸네일 만드는 중…', 1500);
+        const fps = o.fps || 30, frame = Math.round(Math.min(2, (o.duration || 4) / 2) * fps);
+        let thumb = '';
+        try { thumb = await this.thumbOf(o, frame); } catch (e) { report('warn', '가져오기 썸네일 실패', e); }
+        add.push({ name: o.name || base || '가져온 씬', time: Date.now(), frame, thumb, project: o });
+      } else bad.push(base);
+    }
+    if (!add.length) { alert('가져올 씬이 없습니다' + (bad.length ? ' (RESONANCE LAB 액트·프로젝트 파일이 아님: ' + bad.join(', ') + ')' : '')); return; }
+    for (const s of add) {                                   // 이름 겹치면 번호 붙임
+      let n = 1; const b = s.name || '씬'; s.name = b;
+      while (this.shelf.some(x => x.name === s.name)) s.name = b + ' ' + (++n);
+      this.shelf.push(s);
+    }
+    this.persistShelf(); this.renderShelf();
+    const list = $('#shelfList'); if (list.lastElementChild) list.lastElementChild.scrollIntoView({ block: 'nearest', inline: 'end' });
+    report('info', '씬 가져오기', add.length + '개');
+    this.toast('씬 ' + add.length + '개를 뒤에 붙였습니다 (지금 ' + this.shelf.length + '개)' + (bad.length ? ' · 읽지 못한 파일 ' + bad.length + '개' : ''), 3000);
   },
   loadAct(text, name) {
     let o; try { o = JSON.parse(text); } catch (e) { alert('액트 파일을 읽을 수 없습니다.'); return; }
