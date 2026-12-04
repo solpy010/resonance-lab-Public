@@ -41,23 +41,27 @@ export const inspector = {
     groups.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
     const sub = { '빠른 조절': '자주 쓰는 값', '반응 · 쓰윽': '3층·타격', '다중참여': '3층·참여', '형태': '1층', '움직임': '1층·시간', '물성': '2층', '색상': '2층', '반응': '3층', '그리드': '1층', '스크래치': '1층', '흐름 면': '1층', '세로 면': '1층', '물리': '1층·물리', '가로지르기': '1층', '표시': '켜기/끄기', '동기화': '3층·싱크', '심벌': '1층', '노트': '1층', '이펙트': '3층', '오브젝트': '1층', '생성': '1층', '터짐': '3층', '선 스타일': '2층', '돌출 각도': '1층·3D', '입체': '2층', '해수면': '1층', '배치': '1층·위치', '시점': '1층·3D', '동작': '1층·안무', '동작 어휘': '1층·안무', '회전': '1층·시간', '재질': '2층', '패턴': '1층', '레이저': '2층', '그래픽': '1층' };
     this.paramRows = [];
+    // 색 흔들림 — 색(단색·팔레트) 항목이 있는 레이어만, 「색상」 그룹 바로 아래에
+    const hasColor = M.schema.some(s => s.type === 'color' || s.type === 'colors');
+    const wiggleGroup = () => {
+      const wc = h('details', { class: 'grp', open: true }, h('summary', {}, '색 흔들림', h('small', { text: '색이 저절로 바뀜' })));
+      const wb = h('div', { class: 'body' });
+      for (const s of eng.layerCommonSchema) if (s.group === '색 흔들림') wb.append(this.paramRow(L, s, 'common'));
+      wc.append(wb); return wc;
+    };
+    let wiggled = false;
     for (const g of groups) {
       const det = h('details', { class: 'grp', open: true }, h('summary', {}, g.name, h('small', { text: sub[g.name] || '' })));
       const body = h('div', { class: 'body' });
       for (const s of g.items) body.append(this.paramRow(L, s, 'params'));
       det.append(body); box.append(det);
+      if (hasColor && !wiggled && g.items.some(s => s.type === 'color' || s.type === 'colors')) { box.append(wiggleGroup()); wiggled = true; }
     }
+    if (hasColor && !wiggled) box.append(wiggleGroup());
     const dc = h('details', { class: 'grp', open: true }, h('summary', {}, '깊이·합성', h('small', { text: '2층' })));
     const bc = h('div', { class: 'body' });
     for (const s of eng.layerCommonSchema) if (s.group === '깊이·합성') bc.append(this.paramRow(L, s, 'common'));
     dc.append(bc); box.append(dc);
-    // 색 흔들림 — 색(단색·팔레트) 항목이 있는 레이어만
-    if (M.schema.some(s => s.type === 'color' || s.type === 'colors')) {
-      const wc = h('details', { class: 'grp', open: !!(L.cwAmt || L.cwDim) }, h('summary', {}, '색 흔들림', h('small', { text: '색이 저절로 바뀜' })));
-      const wb = h('div', { class: 'body' });
-      for (const s of eng.layerCommonSchema) if (s.group === '색 흔들림') wb.append(this.paramRow(L, s, 'common'));
-      wc.append(wb); box.append(wc);
-    }
     const dr = h('details', { class: 'grp', open: true }, h('summary', {}, '마커 반응', h('small', { text: '3층' })));
     const br = h('div', { class: 'body' });
     for (const s of eng.reactSchema) br.append(this.paramRow(L, s, 'react'));
@@ -68,6 +72,8 @@ export const inspector = {
     const keyId = where === 'common' ? '_' + s.id : s.id;
     const get = () => where === 'params' ? L.params[s.id] : where === 'common' ? L[s.id] : L.react[s.id];
     const setBase = (v) => { if (where === 'params') L.params[s.id] = v; else if (where === 'common') L[s.id] = v; else L.react[s.id] = v; };
+    // 이 값이 다른 항목의 표시 조건(when)을 바꾸면 인스펙터를 다시 그려 잠김·풀림을 바로 반영
+    const whenSig = () => registry.modules[L.type].schema.map(f => (f.when && !f.when(L.params) ? 0 : 1)).join('');
     const onChange = () => {
       if (where === 'react') this.refreshSchedules();
       if (where === 'common' && s.id === 'blend') this.updateBgWarn();
@@ -131,11 +137,11 @@ export const inspector = {
     } else if (s.type === 'select') {
       const sel = h('select', {}, s.options.map(([v, l]) => h('option', { value: v, text: l })));
       sel.value = get();
-      sel.addEventListener('change', () => { setBase(sel.value); onChange(); if (s.rerender) this.renderInspector(); });
+      sel.addEventListener('change', () => { const w0 = whenSig(); setBase(sel.value); onChange(); if (s.rerender || whenSig() !== w0) this.renderInspector(); });
       row.append(sel);
     } else if (s.type === 'bool') {
       const c = h('input', { type: 'checkbox' }); c.checked = !!get();
-      c.addEventListener('change', () => { setBase(c.checked); onChange(); });
+      c.addEventListener('change', () => { const w0 = whenSig(); setBase(c.checked); onChange(); if (whenSig() !== w0) this.renderInspector(); });
       row.append(h('div', {}, c));
     } else if (s.type === 'asset') {
       row.append(this.assetPicker(get, (v) => { setBase(v); onChange(); }));

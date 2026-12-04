@@ -251,6 +251,17 @@ await step('가로지르기: 예전 씬은 하나의 흐름, 새 라인은 가�
   return (old.flowMode === 'classic' && fresh.flowMode === 'multi' && fresh.guideCount === 3) || { old: old.flowMode, fresh: fresh.flowMode };
 });
 
+await step('인스펙터: 선택을 바꾸면 그에 딸린 항목 잠김이 바로 풀림', async () => {
+  const A = window.app;
+  window.confirm = () => true; A.newProject(); A.addLayer('line');
+  const L = A.project.layers[A.project.layers.length - 1]; L.params.mode = 'streak'; L.params.flowMode = 'classic'; A.renderInspector();
+  const locked = () => [...document.querySelectorAll('#inspector .locked')].filter((r) => r.textContent.includes('가상 중심선 수')).length;
+  const before = locked();
+  const sel = [...document.querySelectorAll('#inspector select')].find((x) => [...x.options].some((o) => o.value === 'multi'));
+  sel.value = 'multi'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+  return (before === 1 && locked() === 0) || { before, after: locked() };
+});
+
 await step('라인 제어점 너울: 박자마다 위·아래가 뒤집히고 그 사이는 부드럽게', async () => {
   const A = window.app;
   window.confirm = () => true; A.newProject();
