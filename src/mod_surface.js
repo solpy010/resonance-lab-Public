@@ -2,6 +2,7 @@
 import { RL } from './core/rl.js';
 import * as webgl from './gl.js';
 import * as registry from './core/registry.js';
+import { glideSchema, glideSign, glideHash, GlideTrack } from './core/glide.js';
 // SURFACE — 그라데이션 흐름 면 / 세로 그라데이션 면들의 커브 댄스 (씬 1_5)
 
 registry.modules.surface = {
@@ -60,6 +61,8 @@ registry.modules.surface = {
     { id: 'sheen', when: (P) => P.mode !== 'flow', label: '흐르는 광택', type: 'range', min: 0, max: 2, step: 0.01, default: 0.4, group: '물성' },
     { id: 'kick', label: '이벤트 춤 증폭', hint: '마커 때 커브가 부드럽게 더 부풂(고무줄 모드는 0.3초에 걸쳐 차오름)', type: 'range', min: 0, max: 2, step: 0.01, default: 0.5, group: '반응' },
     { id: 'kickDecay', label: '증폭 잔향(초)', type: 'range', min: 0.05, max: 4, step: 0.01, default: 0.8, group: '반응' },
+    ...glideSchema({ when: (P) => P.mode === 'strips', trigger: 'beat', hasBpm: true, ampLabel: '쓰윽 휨 크기' }),
+    { id: 'gShape', when: (P) => P.mode === 'strips' && P.gResp === 'glide', label: '휨 모양 변화', type: 'range', min: 0, max: 1, step: 0.01, default: 0.5, group: '반응 · 쓰윽', key: true, hint: '0=늘 같은 활 모양으로 좌↔우, 1=타격마다 S자·위쪽 휨·아래쪽 휨이 섞임' },
   ],
   create(engine, L) {
     const gl = engine.gl;
@@ -209,11 +212,20 @@ registry.modules.surface = {
           }
         }
         frag = acc; }`);
+    const track = new GlideTrack(), g3 = new Float32Array(3);
     const inst = {
-      reset(rng, P) { this.rng = rng; this.time = 0; this.kicks = []; this.flowT = 0; this.danceT = 0; this.colT = 0; this.kickEnv = 0; this.kickTgt = 0; this.drT = 0; },
+      reset(rng, P) { track.reset(); this.gSeed = webgl.hashSeed(engine.project.seed, L.id, 'surf-glide') | 0; this.rng = rng; this.time = 0; this.kicks = []; this.flowT = 0; this.danceT = 0; this.colT = 0; this.kickEnv = 0; this.kickTgt = 0; this.drT = 0; },
       step(dt, t, evs, P) {
         this.time += dt;
-        for (const e of evs) this.kicks.push({ s: e.s, age: 0 });
+        const glide = P.gResp === 'glide' && P.mode === 'strips';
+        if (glide) {
+          // 쓰윽: 타격마다 휨(세로 1·2·3차 굽이)의 목표가 바뀌고 그쪽으로 미끄러짐 — 방향은 좌↔우 번갈아
+          for (const hit of track.poll(P, this.time, evs, P.bpm)) {
+            const k = track.next, sg = glideSign(k, P), v = P.gShape ?? 0.5;
+            track.add(hit.t, new Float32Array([sg * (1 - v * 0.5), (glideHash(k, 1, this.gSeed) - 0.5) * 2 * v, (glideHash(k, 2, this.gSeed) - 0.5) * v * 0.6]), P);
+          }
+        }
+        if (!glide) for (const e of evs) this.kicks.push({ s: e.s, age: 0 });
         for (const k of this.kicks) k.age += dt;
         this.kicks = this.kicks.filter(k => k.age < P.kickDecay * 5);
         this.flowT = (this.flowT || 0) + dt * P.flowSpeed;
@@ -243,23 +255,26 @@ registry.modules.surface = {
           const bp = bt - Math.floor(bt), rise = Math.min(1, bp / 0.2);
           const swell = (1 - (1 - rise) * (1 - rise)) * Math.pow(1 - bp, 2);
           const br = 1 - (P.breath ?? 0.6) * (0.5 + 0.5 * Math.cos(2 * Math.PI * bt / Math.max(2, P.breathBeats || 16)));
-          const mag = P.amp * Math.max(0, P.dance) * (0.25 + 0.75 * br) * (1 + (P.beatSwell ?? 0) * 0.5 * swell) * (1 + this.kickEnv * P.kick) / A;
+          const glide = P.gResp === 'glide';
+          const mag = P.amp * Math.max(0, P.dance) * (0.25 + 0.75 * br) * (glide ? 1 : (1 + (P.beatSwell ?? 0) * 0.5 * swell) * (1 + this.kickEnv * P.kick)) / A;
+          if (glide) track.sample(this.time, P, g3); else g3.fill(0);
+          const gm = P.amp * (P.gAmp ?? 1) * 1.2 / A;                                   // 쓰윽 휨 (춤과 따로 더함)
           const cs = P.curveShape ?? 0.45;
           const w1 = 1 - cs * 0.6, w2 = cs, w3 = cs * cs * 0.45;
           // time-varying mode coefficients → curve bends one way, flattens, then bends the other way; S-curves come and go
           const m = [[w1, sw, 0.0], [w2, sw * 0.618, 1.7], [w3, sw * 1.37, 4.1]];
           let c1 = [0, 0, 0], c2 = [0, 0, 0], sum = 0;
-          m.forEach(([w, ph, o], j) => { c1[j] = w * Math.cos(ph + o); c2[j] = w * Math.sin(ph * 0.83 + o + 0.9) * 0.6; sum += w * (Math.abs(Math.cos(ph + o)) + 0.6 * Math.abs(Math.sin(ph * 0.83 + o + 0.9))); });
+          m.forEach(([w, ph, o], j) => { c1[j] = w * Math.cos(ph + o) * mag + g3[j] * gm; c2[j] = w * Math.sin(ph * 0.83 + o + 0.9) * 0.6 * mag; sum += Math.abs(c1[j]) + Math.abs(c2[j]); });
           let kx = Math.max(0.25, P.waveX ?? 1.5); const span = Math.max(1e-3, P.spanR - P.spanL);
           if (engine.project.wrap && span > 0.999) kx = Math.max(1, Math.round(kx));
           // no-collision guarantee: |dD/dx0| <= 0.8  (order preserved, strips squeeze but never cross)
-          const gmax = 2 * Math.PI * kx * mag * Math.max(sum, 1e-6);
+          const gmax = 2 * Math.PI * kx * Math.max(sum, 1e-9);
           const k = gmax > 0.8 ? 0.8 / gmax : 1;
           webgl.draw(gl, elastic, target, Object.assign(common, {
             T: this.time, n: Math.round(P.count), width: P.width, widthVar: P.widthVar ?? 0.35, spanL: P.spanL, spanR: P.spanR, bottom: P.bottom, top: P.top,
             depthVar: P.depthVar, gradDir: P.gradDir === 'v' ? 0 : P.gradDir === 'h' ? 1 : 2, rim: P.rim, sheen: P.sheen,
             kx, drift: this.drT, cflow: this.colT, cscale: P.colorScale ?? 1, cspread: P.colorSpread ?? 0.6, cfvar: P.colorFlowVar ?? 0.45, crev: P.colorReverse ?? 0.25, csvar: P.colorScaleVar ?? 0.4, ncol: P.stripColors === 'grad' ? 0 : +(P.stripColors || 1), hold: P.colorHold ?? 0.7, tdepth: P.toneDepth ?? 0.55,
-            c1: c1.map(v => v * mag * k), c2: c2.map(v => v * mag * k),
+            c1: c1.map(v => v * k), c2: c2.map(v => v * k),
           }));
         } else {
           webgl.draw(gl, strips, target, Object.assign(common, {

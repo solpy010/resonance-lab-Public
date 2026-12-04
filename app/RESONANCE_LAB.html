@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- RESONANCE LAB v0.6.0 — Unlicense / 퍼블릭 도메인. 누구나 자유롭게 사용·수정·배포할 수 있습니다. https://unlicense.org
+<!-- RESONANCE LAB v0.6.1 — Unlicense / 퍼블릭 도메인. 누구나 자유롭게 사용·수정·배포할 수 있습니다. https://unlicense.org
      포함된 오픈소스는 각자의 라이선스를 따릅니다: mp4-muxer (MIT). 소스: src/ (ES 모듈), 빌드: build.mjs (Vite) -->
 <html lang="ko">
 <head>
@@ -1935,6 +1935,193 @@ Object.assign(RL, {
 	drawBurst,
 	drawImageBurst
 });
+// src/core/glide.js
+/** 스키마 항목 — opts: { when, trigger: 기본 '움직이는 때', hasBpm: 레이어에 bpm 항목이 이미 있으면 true, ampLabel } */
+function glideSchema(opts = {}) {
+	const base = opts.when || (() => true);
+	const on = (P) => base(P) && P.gResp === "glide";
+	const G = "반응 · 쓰윽";
+	/** @type {import('../types/rlab').SchemaField[]} */
+	const f = [{
+		id: "gResp",
+		when: base,
+		label: "타격 반응",
+		type: "select",
+		options: [["impulse", "튕김 (타격마다 톡 튐 · 예전)"], ["glide", "쓰윽 (위·아래로 부드럽게 미끄러짐)"]],
+		default: "impulse",
+		group: G,
+		hint: "쓰윽: 띵·동·땡 타격마다 위로 쓰윽 → 아래로 쓰윽 → 위로 쓰윽"
+	}, {
+		id: "gTrigger",
+		when: on,
+		label: "움직이는 때",
+		type: "select",
+		options: [
+			["event", "마커·소리 타격마다"],
+			["beat", "BPM 박자마다"],
+			["both", "박자 + 타격"]
+		],
+		default: opts.trigger || "event",
+		group: G
+	}];
+	if (!opts.hasBpm) f.push({
+		id: "gBpm",
+		when: (P) => on(P) && P.gTrigger !== "event",
+		label: "BPM",
+		type: "range",
+		min: 40,
+		max: 200,
+		step: 1,
+		default: 120,
+		group: G,
+		key: true
+	});
+	f.push({
+		id: "gEvery",
+		when: (P) => on(P) && P.gTrigger !== "event",
+		label: "몇 박마다",
+		type: "range",
+		min: .25,
+		max: 8,
+		step: .25,
+		default: 1,
+		group: G,
+		key: true
+	}, {
+		id: "gPattern",
+		when: on,
+		label: "방향",
+		type: "select",
+		options: [
+			["alt", "위·아래 번갈아"],
+			["up", "항상 위(돌출) 쪽"],
+			["down", "항상 아래(반대) 쪽"]
+		],
+		default: "alt",
+		group: G
+	}, {
+		id: "gAmp",
+		when: on,
+		label: opts.ampLabel || "쓰윽 세기",
+		type: "range",
+		min: 0,
+		max: 3,
+		step: .01,
+		default: 1,
+		group: G,
+		key: true
+	}, {
+		id: "gGlide",
+		when: on,
+		label: "쓰윽 시간(초)",
+		type: "range",
+		min: .05,
+		max: 3,
+		step: .01,
+		default: .45,
+		group: G,
+		key: true,
+		hint: "목표까지 미끄러지는 시간. 다음 타격이 먼저 오면 그 자리에서 이어서 움직임"
+	}, {
+		id: "gEase",
+		when: on,
+		label: "가속·감속 부드러움",
+		type: "range",
+		min: 0,
+		max: 1,
+		step: .01,
+		default: .7,
+		group: G,
+		hint: "0=일정한 속도, 1=천천히 출발해 빨라졌다가 천천히 멈춤"
+	}, {
+		id: "gSettle",
+		when: on,
+		label: "타격 사이 제자리 복귀",
+		type: "range",
+		min: 0,
+		max: 1,
+		step: .01,
+		default: 0,
+		group: G,
+		key: true,
+		hint: "0=다음 타격까지 그 위치 유지, 1=쓰윽 뒤 제자리로 천천히 돌아옴"
+	});
+	return f;
+}
+/** 타격 번호 k 의 방향(+1 위 / -1 아래) */
+var glideSign = (k, P) => P.gPattern === "up" ? 1 : P.gPattern === "down" ? -1 : k % 2 ? -1 : 1;
+/** 0..1 결정론 해시 (타격 번호·채널·시드) */
+function glideHash(k, i, seed) {
+	let x = (Math.imul(k + 40503, 0x85ebca6b) ^ Math.imul(i + 25387, 0xc2b2ae35) ^ (seed | 0)) >>> 0;
+	x = Math.imul(x ^ x >>> 16, 0x7feb352d) >>> 0;
+	x = Math.imul(x ^ x >>> 15, 0x846ca68b) >>> 0;
+	x = (x ^ x >>> 16) >>> 0;
+	return x / 4294967296;
+}
+var GlideTrack = class {
+	constructor() {
+		this.reset();
+	}
+	reset() {
+		this.hits = [];
+		this.k = 0;
+		this.lastBeat = -1;
+	}
+	/** 이번 프레임에 생긴 타격 시각들 — 박자는 정확한 박 시각, 마커는 지금 시각 */
+	poll(P, T, evs, bpm) {
+		const out = [], trig = P.gTrigger || "event";
+		if (trig !== "event") {
+			const iv = 60 / Math.max(1, bpm || 120) * Math.max(.25, P.gEvery || 1), b = Math.floor(T / iv + 1e-9);
+			if (b > this.lastBeat) {
+				for (let q = Math.max(this.lastBeat + 1, b - 2); q <= b; q++) out.push({
+					t: q * iv,
+					evs: []
+				});
+				this.lastBeat = b;
+			}
+		}
+		if (trig !== "beat" && evs.length) out.push({
+			t: T,
+			evs
+		});
+		return out;
+	}
+	/** 타격 추가: to = 이 타격의 목표 값들(채널 수만큼). 시작값은 그 순간 보이던 값 */
+	add(t, to, P) {
+		const from = new Float32Array(to.length);
+		this.sample(t, P, from);
+		const k = this.k++;
+		this.hits.push({
+			t,
+			k,
+			from,
+			to
+		});
+		if (this.hits.length > 24) this.hits.shift();
+		return k;
+	}
+	/** 다음에 추가될 타격 번호 */
+	get next() {
+		return this.k;
+	}
+	/** 시각 t 의 값들을 out 에 (채널 수 = out.length) */
+	sample(t, P, out) {
+		const H = this.hits;
+		let j = H.length - 1;
+		while (j >= 0 && H[j].t > t) j--;
+		if (j < 0) {
+			out.fill(0);
+			return out;
+		}
+		const h = H[j], g = Math.max(.01, P.gGlide ?? .45), dt = t - h.t, u = Math.min(1, Math.max(0, dt / g));
+		const sm = u * u * u * (u * (u * 6 - 15) + 10), e = u + (P.gEase ?? .7) * (sm - u);
+		const settle = (P.gSettle || 0) > 0 && dt > g ? Math.exp(-(dt - g) * P.gSettle * 3) : -1;
+		const n = Math.min(out.length, h.to.length);
+		for (let i = 0; i < n; i++) out[i] = settle >= 0 ? h.to[i] * settle : (h.from[i] ?? 0) + (h.to[i] - (h.from[i] ?? 0)) * e;
+		for (let i = n; i < out.length; i++) out[i] = 0;
+		return out;
+	}
+};
 // src/mod_wave.js
 modules.wave = {
 	label: "파장",
@@ -2258,7 +2445,8 @@ modules.wave = {
 			default: 1,
 			group: "색상",
 			key: true
-		}
+		},
+		...glideSchema({ ampLabel: "쓰윽 세기" })
 	],
 	create(engine, L) {
 		const gl = engine.gl;
@@ -2353,7 +2541,7 @@ modules.wave = {
         frag = vec4(col * a * intensity, min(a, 1.0) * min(intensity, 1.0)); }`);
 		const orbDraw = program(gl, `
       uniform vec4 em[6]; uniform float nE, aspect, time, density, speed, frontSpeed, sharp, decay,
-        swirl, arms, falloff, gain, sustain, sparkle, holeR, frontTight, trailFade, intensity;
+        swirl, arms, falloff, gain, sustain, sparkle, holeR, frontTight, trailFade, intensity, attack;
       uniform vec3 cDeep, cBright, cCore;
       float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
       void main(){
@@ -2375,6 +2563,7 @@ modules.wave = {
           float frontBand = exp(-dR*dR*frontTight);
           float trail = pow(0.5 + 0.5*cos(dR*density*6.2831853), sharp) * exp(-max(-dR,0.0)*trailFade) * exp(-max(dR,0.0)*10.0);
           float beat = (frontBand*1.3 + trail*0.6) * exp(-age*decay);
+          if (attack > 0.0) beat *= smoothstep(0.0, attack, age);   // 쓰윽: 링이 톡 켜지지 않고 서서히 차오름
           field += (cont + beat) * hole * fade * e.w;
         }
         float fg = field*gain;
@@ -2393,6 +2582,9 @@ modules.wave = {
 			events: [],
 			sweeps: [],
 			next: 0,
+			gSrc: [],
+			gK: 0,
+			gBeat: -1,
 			alloc(P) {
 				const wrap = !!engine.project.wrap, A = engine.aspect;
 				const PADV = .33, PADU = wrap ? 0 : .33 / A;
@@ -2414,6 +2606,9 @@ modules.wave = {
 			},
 			reset(rng, P) {
 				this.rng = rng;
+				this.gSrc = [];
+				this.gK = 0;
+				this.gBeat = -1;
 				S && (freeTarget(gl, S), S = null);
 				this.alloc(P);
 				this.pending = [];
@@ -2429,6 +2624,7 @@ modules.wave = {
 				if (!glow) this.alloc(P);
 				const n = engine.project.faces, W = engine.project.wrap ? 1 : 0;
 				if (!glow) setWrap(gl, S, !!W);
+				const glide = P.gResp === "glide";
 				for (const e of evs) {
 					this.emits.push({
 						x: e.u,
@@ -2441,11 +2637,51 @@ modules.wave = {
 							this.sweeps.push({ s: e.s });
 							this.lastSweepT = e.t;
 						}
-					} else this.pending.push({
+					} else if (!glide) this.pending.push({
 						x: e.u,
 						y: P.eventY + ((e.v ?? .5) - .5) * .6,
 						s: e.s
 					});
+				}
+				if (glide && !glow && !P.sweepOn) {
+					const trig = P.gTrigger || "event", T = this.time + dt;
+					const hits = [];
+					if (trig !== "event") {
+						const iv = 60 / Math.max(1, P.gBpm || 120) * Math.max(.25, P.gEvery || 1), b = Math.floor(T / iv + 1e-9);
+						if (b > this.gBeat) {
+							for (let q = Math.max(this.gBeat + 1, b - 2); q <= b; q++) {
+								const fs = parseFaces(P.oscFaces, n), list = fs.length ? fs : Array.from({ length: n }, (_, f) => f);
+								hits.push({
+									t: q * iv,
+									spots: list.map((f) => [
+										(f + .5) / n,
+										P.eventY,
+										1
+									])
+								});
+							}
+							this.gBeat = b;
+						}
+					}
+					if (trig !== "beat" && evs.length) hits.push({
+						t: T,
+						spots: evs.map((e) => [
+							e.u,
+							P.eventY + ((e.v ?? .5) - .5) * .6,
+							e.s
+						])
+					});
+					for (const hh of hits) {
+						const sg = glideSign(this.gK++, P);
+						for (const [x, y, st] of hh.spots) this.gSrc.push({
+							x,
+							y,
+							s: st * sg,
+							t0: hh.t,
+							last: 0
+						});
+					}
+					if (this.gSrc.length > 48) this.gSrc.splice(0, this.gSrc.length - 48);
 				}
 				if (this.emits.length > 6) this.emits.splice(0, this.emits.length - 6);
 				if (glow) {
@@ -2498,6 +2734,52 @@ modules.wave = {
 						S.swap();
 					}
 					this.pending = [];
+				}
+				if (this.gSrc.length) {
+					const g = Math.max(.01, P.gGlide ?? .45), ease = P.gEase ?? .7, settle = P.gSettle || 0, T = this.time, live = [], todo = [];
+					for (const q of this.gSrc) {
+						const a = T - q.t0;
+						if (a < 0) {
+							live.push(q);
+							continue;
+						}
+						const u = Math.min(1, a / g);
+						let val = u + ease * (u * u * u * (u * (u * 6 - 15) + 10) - u);
+						if (a > g) val = settle > 0 ? Math.exp(-(a - g) * settle * 3) : 1;
+						const d = (val - q.last) * q.s;
+						q.last = val;
+						if (Math.abs(d) > 1e-6) todo.push([
+							q.x,
+							q.y,
+							d
+						]);
+						if (a <= g || settle > 0 && val > .002) live.push(q);
+					}
+					this.gSrc = live;
+					for (let o = 0; o < todo.length; o += 16) {
+						const arr = /* @__PURE__ */ new Float32Array(64), k = Math.min(16, todo.length - o);
+						for (let i = 0; i < k; i++) {
+							const [x, y, d] = todo[o + i];
+							const sp = this.toSim(x, y);
+							arr.set([
+								sp[0],
+								sp[1],
+								P.radius * 1.3,
+								d * P.amp * .3 * (P.gAmp ?? 1)
+							], i * 4);
+						}
+						draw(gl, inject, S.b, {
+							st: S.a,
+							imp: arr,
+							nImp: k,
+							shape: 0,
+							aspect: engine.aspect,
+							wrap: W,
+							uScale: this.uScale,
+							vScale: this.vScale
+						});
+						S.swap();
+					}
 				}
 				if (this.sweeps.length) {
 					for (const sw of this.sweeps) this.sweepAnim.push({
@@ -2606,6 +2888,7 @@ modules.wave = {
 						sustain: P.sustain ?? .4,
 						sparkle: P.sparkle ?? .3,
 						intensity: P.intensity,
+						attack: P.gResp === "glide" ? Math.max(.01, P.gGlide ?? .45) : 0,
 						cDeep: hexToRgb(P.colorB),
 						cBright: hexToRgb(P.colorA),
 						cCore: hexToRgb(P.coreColor || "#eafcff")
@@ -4174,6 +4457,46 @@ modules.dot = {
 			group: "반응"
 		},
 		{
+			id: "hitYMode",
+			label: "타격 높이 정하기",
+			type: "select",
+			options: [
+				["random", "무작위 (위·가운데·아래 골고루)"],
+				["alt", "위·아래 번갈아"],
+				["marker", "마커 위치 따라"],
+				["fixed", "고정 높이"]
+			],
+			default: "random",
+			group: "반응",
+			hint: "고정이면 늘 같은 높이(예전: 아래쪽 30%)에서만 진동이 시작됨"
+		},
+		{
+			id: "hitY",
+			label: "타격 높이(0 아래 ↔ 1 위)",
+			type: "range",
+			min: 0,
+			max: 1,
+			step: .01,
+			default: .5,
+			group: "반응",
+			key: true,
+			hint: "고정: 이 높이 / 나머지: 이 높이를 가운데로 아래 폭만큼 퍼짐"
+		},
+		{
+			id: "hitYRange",
+			when: (P) => P.hitYMode !== "fixed",
+			label: "타격 높이 퍼짐",
+			type: "range",
+			min: 0,
+			max: 1,
+			step: .01,
+			default: .8,
+			group: "반응",
+			key: true,
+			hint: "1=맨 아래부터 맨 위까지"
+		},
+		...glideSchema({ ampLabel: "쓰윽 높이" }),
+		{
 			id: "colorLow",
 			label: "낮은 곳 색",
 			type: "color",
@@ -4220,9 +4543,14 @@ modules.dot = {
 			key: true
 		}
 	],
+	migrate(P, raw) {
+		if (raw.hitYMode === void 0) P.hitYMode = "fixed";
+		if (raw.hitY === void 0) P.hitY = .3;
+	},
 	create(engine, L) {
 		const gl = engine.gl;
-		let cols = 0, rows = 0, h, v;
+		let cols = 0, rows = 0, h, v, gf = null;
+		const track = new GlideTrack();
 		return {
 			layout(P) {
 				const r = Math.round(P.rows);
@@ -4233,15 +4561,45 @@ modules.dot = {
 					cols = c;
 					h = new Float32Array(r * c);
 					v = new Float32Array(r * c);
+					gf = new Float32Array(r * c);
+					track.reset();
 				}
 			},
 			reset(rng, P) {
 				this.rng = rng;
+				this.seed = void 0;
 				rows = 0;
 				this.layout(P);
+				track.reset();
 				this.time = 0;
 				this.nextAuto = P.autoEvery > 0 ? .2 : 1e400;
 				this.nHit = 0;
+				this.nY = 0;
+			},
+			hitFrac(P, ev) {
+				const c = P.hitY ?? .3, R = P.hitYRange ?? .8, k = this.nY++;
+				const clamp = (y) => Math.min(.97, Math.max(.03, y));
+				if (P.hitYMode === "alt") return clamp(c + (k % 2 ? -.5 : .5) * R);
+				if (P.hitYMode === "random") return clamp(c + (glideHash(k, 11, this.seed) - .5) * R);
+				if (P.hitYMode === "marker") return clamp(c + ((ev && ev.v != null ? ev.v : .5) - .5) * R * 2);
+				return c;
+			},
+			glideTarget(P, spots, sign) {
+				const to = new Float32Array(rows * cols), R = P.hitRadius, A = engine.aspect, WR = !!engine.project.wrap, amp = sign * (P.gAmp ?? 1) * .8;
+				for (const [u, fy] of spots) for (let j = 0; j < rows; j++) {
+					const dy = (j / rows - fy) * P.area;
+					for (let i = 0; i < cols; i++) {
+						let ddx = (i + .5) / cols - u;
+						if (WR) ddx -= Math.round(ddx);
+						const dx = ddx * A, d2 = (dx * dx + dy * dy) / (R * R);
+						if (d2 < 9) {
+							const g = Math.exp(-d2);
+							if (g > Math.abs(to[j * cols + i])) to[j * cols + i] = g;
+						}
+					}
+				}
+				for (let id = 0; id < to.length; id++) to[id] *= amp;
+				return to;
 			},
 			hit(u, vv, s, P) {
 				const R = P.hitRadius, A = engine.aspect, WR = !!engine.project.wrap;
@@ -4258,13 +4616,25 @@ modules.dot = {
 				this.layout(P);
 				if (dt <= 0) return;
 				this.time += dt;
-				for (const e of evs) {
-					this.nHit = (this.nHit || 0) + 1;
-					const sg = P.hitDir === "pull" ? -1 : P.hitDir === "alt" && this.nHit % 2 === 0 ? -1 : 1;
-					this.hit(e.u, P.baseY + P.area * .3, e.s * sg, P);
+				if (this.seed === void 0) this.seed = hashSeed(engine.project.seed, L.id, "dot-hit") | 0;
+				const yAt = (f) => P.baseY + P.area * f;
+				if (P.gResp === "glide") {
+					const nF = Math.max(1, engine.project.faces | 0);
+					for (const hit of track.poll(P, this.time, evs, P.gBpm)) {
+						const spots = hit.evs.length ? hit.evs.map((e) => [e.u, this.hitFrac(P, e)]) : Array.from({ length: nF }, (_, f) => [(f + .5) / nF, this.hitFrac(P, null)]);
+						track.add(hit.t, this.glideTarget(P, spots, glideSign(track.next, P)), P);
+					}
+					track.sample(this.time, P, gf);
+				} else {
+					if (gf) gf.fill(0);
+					for (const e of evs) {
+						this.nHit = (this.nHit || 0) + 1;
+						const sg = P.hitDir === "pull" ? -1 : P.hitDir === "alt" && this.nHit % 2 === 0 ? -1 : 1;
+						this.hit(e.u, P.hitYMode === "fixed" && (P.hitY ?? .3) === .3 ? P.baseY + P.area * .3 : yAt(this.hitFrac(P, e)), e.s * sg, P);
+					}
 				}
 				if (P.autoEvery > 0 && this.time >= this.nextAuto) {
-					this.hit(this.rng(), P.baseY + P.area * .3, 1, P);
+					this.hit(this.rng(), P.hitYMode === "fixed" && (P.hitY ?? .3) === .3 ? P.baseY + P.area * .3 : yAt(this.hitFrac(P, null)), 1, P);
 					this.nextAuto = this.time + P.autoEvery;
 				}
 				const sub = 3, h2 = dt / sub, k = P.stiffness, c = P.damping, cp = P.coupling, A = engine.aspect, WR = !!engine.project.wrap;
@@ -4321,7 +4691,7 @@ modules.dot = {
 					const yb = P.baseY + P.area * (P.tilt > 0 ? Math.pow(fr, 1 + P.tilt * .6) : fr);
 					const off = P.layout === "hex" && j % 2 ? .5 : 0;
 					for (let i = 0; i < cols; i++) {
-						const id = j * cols + i, hv0 = h[id], hv = P.bipolar ? hv0 : Math.max(0, hv0);
+						const id = j * cols + i, hv0 = h[id], hv = (P.bipolar ? hv0 : Math.max(0, hv0)) + (gf ? gf[id] : 0);
 						let x = (i + .5 + off) / cols;
 						if (x > 1) {
 							if (WR) x -= 1;
@@ -4425,6 +4795,11 @@ modules.dot = {
 					if (x < m) sb.push(x + 1, y, sz, sz, 0, c[0], c[1], c[2], a, shape, .3, glow);
 					else if (x > 1 - m) sb.push(x - 1, y, sz, sz, 0, c[0], c[1], c[2], a, shape, .3, glow);
 				} else sb.push(x, y, sz, sz, 0, c[0], c[1], c[2], a, shape, .3, glow);
+			},
+			glideSum() {
+				let t = 0;
+				if (gf) for (let i = 0; i < gf.length; i++) t += gf[i];
+				return t;
 			},
 			dispose() {}
 		};
@@ -5906,7 +6281,78 @@ modules.beam = {
 	blend: "add",
 	schema: [
 		{
+			id: "placement",
+			label: "조명 배치",
+			type: "select",
+			options: [
+				["even", "화면 전체에 고르게 (개수 자유)"],
+				["faces", "광원 면 중심 (A,C,E 처럼)"],
+				["random", "무작위 위치 (시드)"]
+			],
+			default: "even",
+			group: "빠른 조절"
+		},
+		{
+			id: "count",
+			when: (P) => P.placement !== "faces",
+			label: "조명 줄 수",
+			type: "range",
+			min: 1,
+			max: 64,
+			step: 1,
+			default: 8,
+			group: "빠른 조절",
+			key: true,
+			hint: "한 화면에 까는 조명 개수 — 광원당 빔 수와 곱해짐(최대 64줄)"
+		},
+		{
+			id: "intensity",
+			label: "조명 밝기",
+			type: "range",
+			min: 0,
+			max: 4,
+			step: .01,
+			default: 1,
+			group: "빠른 조절",
+			key: true
+		},
+		{
+			id: "brightVar",
+			label: "조명 간 밝기 편차",
+			type: "range",
+			min: 0,
+			max: 1,
+			step: .01,
+			default: 0,
+			group: "빠른 조절",
+			key: true,
+			hint: "0=모두 같은 밝기, 1=어떤 조명은 아주 어둡고 어떤 조명은 밝게 (시드로 고정)"
+		},
+		{
+			id: "spanL",
+			when: (P) => P.placement !== "faces",
+			label: "배치 범위 왼쪽",
+			type: "range",
+			min: 0,
+			max: 1,
+			step: .01,
+			default: 0,
+			group: "빠른 조절"
+		},
+		{
+			id: "spanR",
+			when: (P) => P.placement !== "faces",
+			label: "배치 범위 오른쪽",
+			type: "range",
+			min: 0,
+			max: 1,
+			step: .01,
+			default: 1,
+			group: "빠른 조절"
+		},
+		{
 			id: "sources",
+			when: (P) => P.placement === "faces",
 			label: "광원 면 (예: A,C,E)",
 			type: "text",
 			default: "A,C,E",
@@ -6096,17 +6542,6 @@ modules.beam = {
 			group: "색상"
 		},
 		{
-			id: "intensity",
-			label: "밝기",
-			type: "range",
-			min: 0,
-			max: 4,
-			step: .01,
-			default: 1,
-			group: "색상",
-			key: true
-		},
-		{
 			id: "flash",
 			label: "이벤트 점멸 세기",
 			type: "range",
@@ -6127,10 +6562,13 @@ modules.beam = {
 			group: "반응"
 		}
 	],
+	migrate(P, raw) {
+		if (raw.placement === void 0) P.placement = "faces";
+	},
 	create(engine, L) {
 		const gl = engine.gl;
 		const prog = program(gl, GLSL_NOISE + `
-      uniform vec4 bm[32]; uniform vec4 bc[32]; uniform float nb, aspect, width, spread, soft, falloff, lenL, fog, fogScale, T, hot, fill, wrap;
+      uniform vec4 bm[64]; uniform vec4 bc[64]; uniform float nb, aspect, width, spread, soft, falloff, lenL, fog, fogScale, T, hot, fill, wrap;
       uniform vec3 fillC;
       void main(){
         vec2 p = vec2(uv.x*aspect, uv.y);
@@ -6138,7 +6576,7 @@ modules.beam = {
         float fn = wrap > 0.5 ? fbmP(vec2(uv.x*per + T*0.6*per/(aspect*fogScale), uv.y*fogScale - T*0.9), per) : fbm(p*fogScale + vec2(T*0.6, -T*0.9));
         float fg = mix(1.0, 0.35 + 1.1*fn, fog);
         vec3 col = vec3(0.0);
-        for (int i = 0; i < 32; i++) { if (float(i) >= nb) break;
+        for (int i = 0; i < 64; i++) { if (float(i) >= nb) break;
           vec4 b = bm[i]; vec2 s = vec2(b.x*aspect, b.y); vec2 dir = vec2(sin(b.z), -cos(b.z));
           vec2 d0 = p - s; if (wrap > 0.5) d0.x -= aspect * floor(d0.x/aspect + 0.5);
           float hr = length(d0);
@@ -6176,21 +6614,45 @@ modules.beam = {
 			},
 			render(target, P) {
 				clear(gl, target);
-				const n = engine.project.faces, faces = parseFaces(P.sources, n);
-				const bm = /* @__PURE__ */ new Float32Array(128), bc = /* @__PURE__ */ new Float32Array(128), cols = (P.colors || ["#ffffff"]).map(hexToRgb);
+				const n = engine.project.faces, MAX = 64;
+				const bm = /* @__PURE__ */ new Float32Array(256), bc = /* @__PURE__ */ new Float32Array(256), cols = (P.colors || ["#ffffff"]).map(hexToRgb);
 				let k = 0;
 				const T = this.time;
 				const per = Math.round(P.perSource);
-				faces.forEach((f, si) => {
+				const seed = hashSeed(engine.project.seed, L.id, "beam");
+				const rnd = (i, c) => {
+					let x = (Math.imul(i + 40503, 0x85ebca6b) ^ Math.imul(c + 25387, 0xc2b2ae35) ^ seed) >>> 0;
+					x = Math.imul(x ^ x >>> 16, 0x7feb352d) >>> 0;
+					x = Math.imul(x ^ x >>> 15, 0x846ca68b) >>> 0;
+					return ((x ^ x >>> 16) >>> 0) / 4294967296;
+				};
+				let srcs;
+				if ((P.placement || "faces") === "faces") srcs = parseFaces(P.sources, n).map((f) => ({
+					x: (f + .5) / n,
+					face: f
+				}));
+				else {
+					const cnt = Math.max(1, Math.min(MAX, Math.round(P.count || 8))), a = Math.min(P.spanL ?? 0, P.spanR ?? 1), b = Math.max(P.spanL ?? 0, P.spanR ?? 1);
+					srcs = Array.from({ length: cnt }, (_, i) => {
+						const x = a + (b - a) * (P.placement === "random" ? rnd(i, 1) : (i + .5) / cnt);
+						return {
+							x,
+							face: Math.min(n - 1, Math.floor(Math.min(.9999, Math.max(0, x)) * n))
+						};
+					});
+				}
+				const bv = P.brightVar || 0;
+				srcs.forEach(({ x, face: f }, si) => {
 					let fl = 0;
 					for (const e of this.flash) if (e.face === f || e.face === void 0) fl += e.s * Math.exp(-e.age / P.flashDecay);
-					for (let j = 0; j < per && k < 32; j++) {
+					for (let j = 0; j < per && k < MAX; j++) {
 						const fanA = per > 1 ? (j / (per - 1) - .5) * P.fan : 0;
 						const sw = Math.sin(T * Math.PI * 2 * P.sweepSpeed + si * 1.7 + j * .9) * P.sweep;
 						const ang = (P.angle + fanA + sw) * Math.PI / 180;
-						const inten = P.intensity * (1 + fl * P.flash);
+						const vary = bv > 0 ? 1 - bv * Math.pow(rnd(si * 8 + j, 2), .7) : 1;
+						const inten = P.intensity * vary * (1 + fl * P.flash);
 						bm.set([
-							(f + .5) / n,
+							x,
 							P.sourceY,
 							ang,
 							inten
@@ -6844,6 +7306,25 @@ modules.surface = {
 			step: .01,
 			default: .8,
 			group: "반응"
+		},
+		...glideSchema({
+			when: (P) => P.mode === "strips",
+			trigger: "beat",
+			hasBpm: true,
+			ampLabel: "쓰윽 휨 크기"
+		}),
+		{
+			id: "gShape",
+			when: (P) => P.mode === "strips" && P.gResp === "glide",
+			label: "휨 모양 변화",
+			type: "range",
+			min: 0,
+			max: 1,
+			step: .01,
+			default: .5,
+			group: "반응 · 쓰윽",
+			key: true,
+			hint: "0=늘 같은 활 모양으로 좌↔우, 1=타격마다 S자·위쪽 휨·아래쪽 휨이 섞임"
 		}
 	],
 	create(engine, L) {
@@ -6992,8 +7473,11 @@ modules.surface = {
           }
         }
         frag = acc; }`);
+		const track = new GlideTrack(), g3 = /* @__PURE__ */ new Float32Array(3);
 		return {
 			reset(rng, P) {
+				track.reset();
+				this.gSeed = hashSeed(engine.project.seed, L.id, "surf-glide") | 0;
 				this.rng = rng;
 				this.time = 0;
 				this.kicks = [];
@@ -7006,7 +7490,16 @@ modules.surface = {
 			},
 			step(dt, t, evs, P) {
 				this.time += dt;
-				for (const e of evs) this.kicks.push({
+				const glide = P.gResp === "glide" && P.mode === "strips";
+				if (glide) for (const hit of track.poll(P, this.time, evs, P.bpm)) {
+					const k = track.next, sg = glideSign(k, P), v = P.gShape ?? .5;
+					track.add(hit.t, new Float32Array([
+						sg * (1 - v * .5),
+						(glideHash(k, 1, this.gSeed) - .5) * 2 * v,
+						(glideHash(k, 2, this.gSeed) - .5) * v * .6
+					]), P);
+				}
+				if (!glide) for (const e of evs) this.kicks.push({
 					s: e.s,
 					age: 0
 				});
@@ -7057,7 +7550,11 @@ modules.surface = {
 					const bp = bt - Math.floor(bt), rise = Math.min(1, bp / .2);
 					const swell = (1 - (1 - rise) * (1 - rise)) * Math.pow(1 - bp, 2);
 					const br = 1 - (P.breath ?? .6) * (.5 + .5 * Math.cos(2 * Math.PI * bt / Math.max(2, P.breathBeats || 16)));
-					const mag = P.amp * Math.max(0, P.dance) * (.25 + .75 * br) * (1 + (P.beatSwell ?? 0) * .5 * swell) * (1 + this.kickEnv * P.kick) / A;
+					const glide = P.gResp === "glide";
+					const mag = P.amp * Math.max(0, P.dance) * (.25 + .75 * br) * (glide ? 1 : (1 + (P.beatSwell ?? 0) * .5 * swell) * (1 + this.kickEnv * P.kick)) / A;
+					if (glide) track.sample(this.time, P, g3);
+					else g3.fill(0);
+					const gm = P.amp * (P.gAmp ?? 1) * 1.2 / A;
 					const cs = P.curveShape ?? .45;
 					const w1 = 1 - cs * .6, w2 = cs, w3 = cs * cs * .45;
 					const m = [
@@ -7087,14 +7584,14 @@ modules.surface = {
 						0
 					], sum = 0;
 					m.forEach(([w, ph, o], j) => {
-						c1[j] = w * Math.cos(ph + o);
-						c2[j] = w * Math.sin(ph * .83 + o + .9) * .6;
-						sum += w * (Math.abs(Math.cos(ph + o)) + .6 * Math.abs(Math.sin(ph * .83 + o + .9)));
+						c1[j] = w * Math.cos(ph + o) * mag + g3[j] * gm;
+						c2[j] = w * Math.sin(ph * .83 + o + .9) * .6 * mag;
+						sum += Math.abs(c1[j]) + Math.abs(c2[j]);
 					});
 					let kx = Math.max(.25, P.waveX ?? 1.5);
 					const span = Math.max(.001, P.spanR - P.spanL);
 					if (engine.project.wrap && span > .999) kx = Math.max(1, Math.round(kx));
-					const gmax = 2 * Math.PI * kx * mag * Math.max(sum, 1e-6);
+					const gmax = 2 * Math.PI * kx * Math.max(sum, 1e-9);
 					const k = gmax > .8 ? .8 / gmax : 1;
 					draw(gl, elastic, target, Object.assign(common, {
 						T: this.time,
@@ -7120,8 +7617,8 @@ modules.surface = {
 						ncol: P.stripColors === "grad" ? 0 : +(P.stripColors || 1),
 						hold: P.colorHold ?? .7,
 						tdepth: P.toneDepth ?? .55,
-						c1: c1.map((v) => v * mag * k),
-						c2: c2.map((v) => v * mag * k)
+						c1: c1.map((v) => v * k),
+						c2: c2.map((v) => v * k)
 					}));
 				} else draw(gl, strips, target, Object.assign(common, {
 					T: this.danceT || 0,
@@ -16914,6 +17411,7 @@ var inspector = {
 			g.items.push(s);
 		}
 		const order = [
+			"빠른 조절",
 			"배치",
 			"시점",
 			"패턴",
@@ -16946,10 +17444,13 @@ var inspector = {
 			"그래픽",
 			"물성",
 			"색상",
-			"반응"
+			"반응",
+			"반응 · 쓰윽"
 		];
 		groups.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
 		const sub = {
+			"빠른 조절": "자주 쓰는 값",
+			"반응 · 쓰윽": "3층·타격",
 			"다중참여": "3층·참여",
 			"형태": "1층",
 			"움직임": "1층·시간",
@@ -18797,7 +19298,7 @@ var menus = {
 <p>표시 그룹의 체크박스로 심벌·노트·이펙트를 각각 켜고 끕니다. 심벌·노트·이펙트는 이미지(PNG)나 짧은 영상(MP4/WebM)으로 바꿀 수 있습니다 — 영상은 최대 48프레임 아틀라스로 변환되어 저장되며, 검은 배경은 '검정=투명'으로 처리됩니다.</p>
 <p>추천 조합: 아래에 <b>라인 → 비(rain)</b> 레이어(세로로 쏟아지는 네온선), 위에 리듬게임 레이어. 프리셋 '리듬게임 인게임'을 참고하세요.</p>
 <h4>오브젝트 유영 레이어</h4><p>오브젝트가 화면 하단 바깥에서 태어나 부력·중력·저항을 받아 위로 떠오르고, 마커마다 <b>터지는 비율</b>만큼(일부 ↔ 전체) 팡 터지며 사라집니다. 크기·편차·원근감·좌우 운동 폭/빈도·바람·회전·서로 부딪힘 조절. 기본은 징·북·장구·꽹과리·기타 라인아트이며 이미지/영상을 여러 개 첨부할 수 있습니다.</p>`],
-			about: ["RESONANCE LAB 정보", `<p><b>RESONANCE LAB v0.6.0</b> — 2027 베오그라드 엑스포 한국관 공연 영상용 AE 리소스 시뮬레이터.</p><p>독자 구현(clean-room). 결정론적 프레임 시계: 같은 프로젝트·Seed면 언제나 같은 프레임.</p><p>오픈소스: mp4-muxer (MIT)${this.native ? ", FFmpeg (LGPL/GPL, 데스크톱 번들)" : ""}.</p><p><b>라이센스: 퍼블릭 도메인 (Public Domain)</b> · 저작권을 포기하여 누구나 자유롭게 사용·수정·배포할 수 있습니다. (포함 오픈소스는 위 각 라이선스를 따릅니다.)</p>`]
+			about: ["RESONANCE LAB 정보", `<p><b>RESONANCE LAB v0.6.1</b> — 2027 베오그라드 엑스포 한국관 공연 영상용 AE 리소스 시뮬레이터.</p><p>독자 구현(clean-room). 결정론적 프레임 시계: 같은 프로젝트·Seed면 언제나 같은 프레임.</p><p>오픈소스: mp4-muxer (MIT)${this.native ? ", FFmpeg (LGPL/GPL, 데스크톱 번들)" : ""}.</p><p><b>라이센스: 퍼블릭 도메인 (Public Domain)</b> · 저작권을 포기하여 누구나 자유롭게 사용·수정·배포할 수 있습니다. (포함 오픈소스는 위 각 라이선스를 따릅니다.)</p>`]
 		}[which];
 		$("#helpTitle").textContent = T[0];
 		$("#helpBody").innerHTML = T[1];
@@ -20442,7 +20943,7 @@ body.resizing *{cursor:inherit!important}
 <body>
 <nav id="menubar"></nav>
 <header id="top">
-  <div class="brand"><span class="mark"></span><b>RESONANCE LAB</b><i id="ver">v0.6.0</i></div>
+  <div class="brand"><span class="mark"></span><b>RESONANCE LAB</b><i id="ver">v0.6.1</i></div>
   <input id="projName" class="name" spellcheck="false" title="프로젝트 이름(파일명에 사용)">
   <label class="fld">씬 프리셋<select id="preset"></select></label>
   <label class="fld">해상도<select id="size">

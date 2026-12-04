@@ -2,6 +2,7 @@
 import { RL } from './core/rl.js';
 import * as webgl from './gl.js';
 import * as registry from './core/registry.js';
+import { glideSchema, glideSign, glideHash, GlideTrack } from './core/glide.js';
 // DOT — 스프링 격자 도트 (이웃 결합으로 파동이 실제로 전파). 도트 융기·기둥 돌출
 
 registry.modules.dot = {
@@ -41,23 +42,56 @@ registry.modules.dot = {
     { id: 'hit', label: '이벤트 타격 세기', type: 'range', min: 0, max: 5, step: 0.01, default: 1.6, group: '반응' },
     { id: 'hitRadius', label: '타격 반경', type: 'range', min: 0.01, max: 0.5, step: 0.01, default: 0.07, group: '반응' },
     { id: 'autoEvery', label: '자동 타격 간격(초, 0=끔)', type: 'range', min: 0, max: 5, step: 0.05, default: 0, group: '반응' },
+    { id: 'hitYMode', label: '타격 높이 정하기', type: 'select', options: [['random', '무작위 (위·가운데·아래 골고루)'], ['alt', '위·아래 번갈아'], ['marker', '마커 위치 따라'], ['fixed', '고정 높이']], default: 'random', group: '반응', hint: '고정이면 늘 같은 높이(예전: 아래쪽 30%)에서만 진동이 시작됨' },
+    { id: 'hitY', label: '타격 높이(0 아래 ↔ 1 위)', type: 'range', min: 0, max: 1, step: 0.01, default: 0.5, group: '반응', key: true, hint: '고정: 이 높이 / 나머지: 이 높이를 가운데로 아래 폭만큼 퍼짐' },
+    { id: 'hitYRange', when: (P) => P.hitYMode !== 'fixed', label: '타격 높이 퍼짐', type: 'range', min: 0, max: 1, step: 0.01, default: 0.8, group: '반응', key: true, hint: '1=맨 아래부터 맨 위까지' },
+    ...glideSchema({ ampLabel: '쓰윽 높이' }),
     { id: 'colorLow', label: '낮은 곳 색', type: 'color', default: '#5a2a12', group: '색상' },
     { id: 'colorHigh', label: '높은 곳 색', type: 'color', default: '#ffb35c', group: '색상' },
     { id: 'restAlpha', label: '잔잔할 때 밝기', type: 'range', min: 0, max: 1, step: 0.01, default: 0.25, group: '색상', key: true },
     { id: 'glow', label: '광채', type: 'range', min: 0, max: 1, step: 0.01, default: 0.15, group: '물성' },
     { id: 'intensity', label: '밝기', type: 'range', min: 0, max: 3, step: 0.01, default: 1, group: '색상', key: true },
   ],
+  // 예전 프로젝트: 타격 높이를 예전처럼 아래쪽 30% 고정
+  migrate(P, raw) {
+    if (raw.hitYMode === undefined) P.hitYMode = 'fixed';
+    if (raw.hitY === undefined) P.hitY = 0.3;
+  },
   create(engine, L) {
     const gl = engine.gl;
-    let cols = 0, rows = 0, h, v;
+    let cols = 0, rows = 0, h, v, gf = null;
+    const track = new GlideTrack();
     const inst = {
       layout(P) {
         const r = Math.round(P.rows);
         const spacingY = P.area / r;
         const c = Math.max(2, Math.round(engine.aspect / spacingY));
-        if (r !== rows || c !== cols) { rows = r; cols = c; h = new Float32Array(r * c); v = new Float32Array(r * c); }
+        if (r !== rows || c !== cols) { rows = r; cols = c; h = new Float32Array(r * c); v = new Float32Array(r * c); gf = new Float32Array(r * c); track.reset(); }
       },
-      reset(rng, P) { this.rng = rng; rows = 0; this.layout(P); this.time = 0; this.nextAuto = P.autoEvery > 0 ? 0.2 : Infinity; this.nHit = 0; },
+      reset(rng, P) { this.rng = rng; this.seed = undefined; rows = 0; this.layout(P); track.reset(); this.time = 0; this.nextAuto = P.autoEvery > 0 ? 0.2 : Infinity; this.nHit = 0; this.nY = 0; },
+      // 타격 높이(세로 영역 안 0..1) — 무작위·번갈아는 타격 순번 해시로 정해 결정론 유지
+      hitFrac(P, ev) {
+        const c = P.hitY ?? 0.3, R = P.hitYRange ?? 0.8, k = this.nY++;
+        const clamp = (y) => Math.min(0.97, Math.max(0.03, y));
+        if (P.hitYMode === 'alt') return clamp(c + (k % 2 ? -0.5 : 0.5) * R);
+        if (P.hitYMode === 'random') return clamp(c + (glideHash(k, 11, this.seed) - 0.5) * R);
+        if (P.hitYMode === 'marker') return clamp(c + ((ev && ev.v != null ? ev.v : 0.5) - 0.5) * R * 2);
+        return c;
+      },
+      // 쓰윽: 타격 위치들에 둥근 언덕(가우스)을 겹친 목표 높이 — 겹치는 곳은 큰 쪽을 씀
+      glideTarget(P, spots, sign) {
+        const to = new Float32Array(rows * cols), R = P.hitRadius, A = engine.aspect, WR = !!engine.project.wrap, amp = sign * (P.gAmp ?? 1) * 0.8;
+        for (const [u, fy] of spots) for (let j = 0; j < rows; j++) {
+          const dy = (j / rows - fy) * P.area;
+          for (let i = 0; i < cols; i++) {
+            let ddx = (i + 0.5) / cols - u; if (WR) ddx -= Math.round(ddx);
+            const dx = ddx * A, d2 = (dx * dx + dy * dy) / (R * R);
+            if (d2 < 9) { const g = Math.exp(-d2); if (g > Math.abs(to[j * cols + i])) to[j * cols + i] = g; }
+          }
+        }
+        for (let id = 0; id < to.length; id++) to[id] *= amp;
+        return to;
+      },
       hit(u, vv, s, P) {
         const R = P.hitRadius, A = engine.aspect, WR = !!engine.project.wrap;
         for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
@@ -72,8 +106,22 @@ registry.modules.dot = {
         this.layout(P);
         if (dt <= 0) return;
         this.time += dt;
-        for (const e of evs) { this.nHit = (this.nHit || 0) + 1; const sg = P.hitDir === 'pull' ? -1 : P.hitDir === 'alt' && this.nHit % 2 === 0 ? -1 : 1; this.hit(e.u, P.baseY + P.area * 0.3, e.s * sg, P); }
-        if (P.autoEvery > 0 && this.time >= this.nextAuto) { this.hit(this.rng(), P.baseY + P.area * 0.3, 1, P); this.nextAuto = this.time + P.autoEvery; }
+        if (this.seed === undefined) this.seed = webgl.hashSeed(engine.project.seed, L.id, 'dot-hit') | 0;
+        const yAt = (f) => P.baseY + P.area * f;
+        if (P.gResp === 'glide') {
+          // 쓰윽: 타격마다 목표 언덕으로 미끄러짐 (방향은 위·아래 번갈아 등)
+          const nF = Math.max(1, engine.project.faces | 0);
+          for (const hit of track.poll(P, this.time, evs, P.gBpm)) {
+            const spots = hit.evs.length ? hit.evs.map((e) => [e.u, this.hitFrac(P, e)])
+              : Array.from({ length: nF }, (_, f) => [(f + 0.5) / nF, this.hitFrac(P, null)]);
+            track.add(hit.t, this.glideTarget(P, spots, glideSign(track.next, P)), P);
+          }
+          track.sample(this.time, P, gf);
+        } else {
+          if (gf) gf.fill(0);
+          for (const e of evs) { this.nHit = (this.nHit || 0) + 1; const sg = P.hitDir === 'pull' ? -1 : P.hitDir === 'alt' && this.nHit % 2 === 0 ? -1 : 1; this.hit(e.u, P.hitYMode === 'fixed' && (P.hitY ?? 0.3) === 0.3 ? P.baseY + P.area * 0.3 : yAt(this.hitFrac(P, e)), e.s * sg, P); }
+        }
+        if (P.autoEvery > 0 && this.time >= this.nextAuto) { this.hit(this.rng(), P.hitYMode === 'fixed' && (P.hitY ?? 0.3) === 0.3 ? P.baseY + P.area * 0.3 : yAt(this.hitFrac(P, null)), 1, P); this.nextAuto = this.time + P.autoEvery; }
         const sub = 3, h2 = dt / sub, k = P.stiffness, c = P.damping, cp = P.coupling, A = engine.aspect, WR = !!engine.project.wrap;
         const tz = this.time * P.noiseSpeed;
         const target = new Float32Array(rows * cols);
@@ -115,7 +163,7 @@ registry.modules.dot = {
           const yb = P.baseY + P.area * (P.tilt > 0 ? Math.pow(fr, 1 + P.tilt * 0.6) : fr);
           const off = P.layout === 'hex' && j % 2 ? 0.5 : 0;
           for (let i = 0; i < cols; i++) {
-            const id = j * cols + i, hv0 = h[id], hv = P.bipolar ? hv0 : Math.max(0, hv0);
+            const id = j * cols + i, hv0 = h[id], hv = (P.bipolar ? hv0 : Math.max(0, hv0)) + (gf ? gf[id] : 0);   // 쓰윽 값은 아래(반대)로도
             let x = (i + 0.5 + off) / cols; if (x > 1) { if (WR) x -= 1; else continue; }
             const e = Math.min(1, Math.abs(hv) / 0.7);
             const d = hv * P.heightScale * scl;                 // displacement length (height units)
@@ -186,6 +234,7 @@ registry.modules.dot = {
         if (WR) { x = ((x % 1) + 1) % 1; const m = sz / docW; sb.push(x, y, sz, sz, 0, c[0], c[1], c[2], a, shape, 0.3, glow); if (x < m) sb.push(x + 1, y, sz, sz, 0, c[0], c[1], c[2], a, shape, 0.3, glow); else if (x > 1 - m) sb.push(x - 1, y, sz, sz, 0, c[0], c[1], c[2], a, shape, 0.3, glow); }
         else sb.push(x, y, sz, sz, 0, c[0], c[1], c[2], a, shape, 0.3, glow);
       },
+      glideSum() { let t = 0; if (gf) for (let i = 0; i < gf.length; i++) t += gf[i]; return t; },   // 검사용: 쓰윽 값 합계
       dispose() {},
     };
     return inst;

@@ -60,6 +60,11 @@ const EXTRA = {
   ln_points: { base: 's1_4', set: { line: { eqStyle: 'points', join: 'seamless', ptCount: 9, ptPattern: 'zigzag', ptBillow: 1.6 } } },   // 리듬선 제어점 너울
   ln_same: { base: 's1_4', set: { line: { eqStyle: 'points', join: 'seamless', ptPattern: 'same', ptCurve: 0.4, ptSettle: 0.5 } } },
   sf_wide: { base: 's1_5', set: { surface: { width: 2.6, widthVar: 0.2 } } },                                                           // 면 겹침 (폭 > 1)
+  dt_heights: { base: 's1_3', set: { dot: { hitYMode: 'random', hitY: 0.5, hitYRange: 0.9 } } },                                         // 도트 타격 높이 골고루
+  gl_dot: { base: 's1_3', set: { dot: { gResp: 'glide', hitYMode: 'alt', hitYRange: 0.7 } } },                                            // 쓰윽 — 도트
+  gl_wave: { base: 's1_4', set: { wave: { gResp: 'glide' } } },                                                                         // 쓰윽 — 파장(crest)
+  gl_surf: { base: 's1_5', set: { surface: { gResp: 'glide', gShape: 0.6 } } },                                                         // 쓰윽 — 면(박자)
+  bm_many: { base: 's1_1', set: { beam: { placement: 'even', count: 24, brightVar: 0.7 } } },                                              // 조명 줄 수·밝기 편차
 };
 
 async function main() {

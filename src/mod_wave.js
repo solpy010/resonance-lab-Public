@@ -3,6 +3,7 @@ import { RL } from './core/rl.js';
 import * as webgl from './gl.js';
 import * as eng from './engine.js';
 import * as registry from './core/registry.js';
+import { glideSchema, glideSign } from './core/glide.js';
 // WAVE — 2D 파동 방정식. 경계는 '흡수'(열린 공간)라 벽 반사 없이 퍼져 사라진다.
 // 표현: 등고선 링 / 소프트 글로우 링 / 간섭 광망 / 마루 빛 / 입체 음영.
 
@@ -39,6 +40,7 @@ registry.modules.wave = {
     { id: 'colorB', label: '골 색(어둠)', type: 'color', default: '#1b49ff', group: '색상' },
     { id: 'coreColor', label: '코어 색', type: 'color', default: '#eafcff', group: '색상' },
     { id: 'intensity', label: '밝기', type: 'range', min: 0, max: 3, step: 0.01, default: 1, group: '색상', key: true },
+    ...glideSchema({ ampLabel: '쓰윽 세기' }),
   ],
   create(engine, L) {
     const gl = engine.gl;
@@ -135,7 +137,7 @@ registry.modules.wave = {
         frag = vec4(col * a * intensity, min(a, 1.0) * min(intensity, 1.0)); }`);
     const orbDraw = webgl.program(gl, `
       uniform vec4 em[6]; uniform float nE, aspect, time, density, speed, frontSpeed, sharp, decay,
-        swirl, arms, falloff, gain, sustain, sparkle, holeR, frontTight, trailFade, intensity;
+        swirl, arms, falloff, gain, sustain, sparkle, holeR, frontTight, trailFade, intensity, attack;
       uniform vec3 cDeep, cBright, cCore;
       float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
       void main(){
@@ -157,6 +159,7 @@ registry.modules.wave = {
           float frontBand = exp(-dR*dR*frontTight);
           float trail = pow(0.5 + 0.5*cos(dR*density*6.2831853), sharp) * exp(-max(-dR,0.0)*trailFade) * exp(-max(dR,0.0)*10.0);
           float beat = (frontBand*1.3 + trail*0.6) * exp(-age*decay);
+          if (attack > 0.0) beat *= smoothstep(0.0, attack, age);   // 쓰윽: 링이 톡 켜지지 않고 서서히 차오름
           field += (cont + beat) * hole * fade * e.w;
         }
         float fg = field*gain;
@@ -172,7 +175,7 @@ registry.modules.wave = {
         frag = vec4(col * a * intensity, min(a, 1.0) * min(intensity, 1.0)); }`);
     let S = null;
     const inst = {
-      events: [], sweeps: [], next: 0,
+      events: [], sweeps: [], next: 0, gSrc: [], gK: 0, gBeat: -1,
       alloc(P) {
         const wrap = !!engine.project.wrap, A = engine.aspect;
         const PADV = 0.33, PADU = wrap ? 0 : 0.33 / A;      // off-screen guard band (physical height units)
@@ -185,16 +188,35 @@ registry.modules.wave = {
         webgl.clear(gl, S.a); webgl.clear(gl, S.b);
       },
       toSim(x, y) { return [this.padFracU + x * (1 - 2 * this.padFracU), this.padFracV + y * (1 - 2 * this.padFracV)]; },
-      reset(rng, P) { this.rng = rng; S && (webgl.freeTarget(gl, S), S = null); this.alloc(P); this.pending = []; this.sweeps = []; this.sweepAnim = []; this.emits = []; this.time = 0; this.nextAuto = P.autoEvery > 0 ? 0.3 : Infinity; this.lastSweepT = null; },
+      reset(rng, P) { this.rng = rng; this.gSrc = []; this.gK = 0; this.gBeat = -1; S && (webgl.freeTarget(gl, S), S = null); this.alloc(P); this.pending = []; this.sweeps = []; this.sweepAnim = []; this.emits = []; this.time = 0; this.nextAuto = P.autoEvery > 0 ? 0.3 : Infinity; this.lastSweepT = null; },
       step(dt, t, evs, P) {
         const glow = P.mode === 'glow';
         if (!glow) this.alloc(P);
         const n = engine.project.faces, W = engine.project.wrap ? 1 : 0;
         if (!glow) webgl.setWrap(gl, S, !!W);
+        const glide = P.gResp === 'glide';
         for (const e of evs) {
           this.emits.push({ x: e.u, y: P.eventY + ((e.v ?? 0.5) - 0.5) * 0.6, t0: this.time, s: e.s });
           if (P.sweepOn) { if (this.lastSweepT !== e.t) { this.sweeps.push({ s: e.s }); this.lastSweepT = e.t; } }
-          else this.pending.push({ x: e.u, y: P.eventY + ((e.v ?? 0.5) - 0.5) * 0.6, s: e.s });
+          else if (!glide) this.pending.push({ x: e.u, y: P.eventY + ((e.v ?? 0.5) - 0.5) * 0.6, s: e.s });
+        }
+        // 쓰윽: 타격마다 그 자리 수면을 위(또는 아래)로 「서서히」 밀어 올림 — 톡 치는 충격 대신 부드러운 너울이 퍼짐
+        if (glide && !glow && !P.sweepOn) {
+          const trig = P.gTrigger || 'event', T = this.time + dt;
+          const hits = [];
+          if (trig !== 'event') {
+            const iv = 60 / Math.max(1, P.gBpm || 120) * Math.max(0.25, P.gEvery || 1), b = Math.floor(T / iv + 1e-9);
+            if (b > this.gBeat) {
+              for (let q = Math.max(this.gBeat + 1, b - 2); q <= b; q++) {
+                const fs = eng.parseFaces(P.oscFaces, n), list = fs.length ? fs : Array.from({ length: n }, (_, f) => f);
+                hits.push({ t: q * iv, spots: list.map((f) => [(f + 0.5) / n, P.eventY, 1]) });
+              }
+              this.gBeat = b;
+            }
+          }
+          if (trig !== 'beat' && evs.length) hits.push({ t: T, spots: evs.map((e) => [e.u, P.eventY + ((e.v ?? 0.5) - 0.5) * 0.6, e.s]) });
+          for (const hh of hits) { const sg = glideSign(this.gK++, P); for (const [x, y, st] of hh.spots) this.gSrc.push({ x, y, s: st * sg, t0: hh.t, last: 0 }); }
+          if (this.gSrc.length > 48) this.gSrc.splice(0, this.gSrc.length - 48);
         }
         if (this.emits.length > 6) this.emits.splice(0, this.emits.length - 6);
         if (glow) { this.time += dt; return; }
@@ -217,6 +239,24 @@ registry.modules.wave = {
             webgl.draw(gl, inject, S.b, { st: S.a, imp: arr, nImp: k, shape: shapeId, aspect: engine.aspect, wrap: W, uScale: this.uScale, vScale: this.vScale }); S.swap();
           }
           this.pending = [];
+        }
+        if (this.gSrc.length) {
+          const g = Math.max(0.01, P.gGlide ?? 0.45), ease = P.gEase ?? 0.7, settle = P.gSettle || 0, T = this.time, live = [], todo = [];
+          for (const q of this.gSrc) {
+            const a = T - q.t0; if (a < 0) { live.push(q); continue; }
+            const u = Math.min(1, a / g), sm = u * u * u * (u * (u * 6 - 15) + 10);
+            let val = u + ease * (sm - u);
+            if (a > g) val = settle > 0 ? Math.exp(-(a - g) * settle * 3) : 1;
+            const d = (val - q.last) * q.s; q.last = val;
+            if (Math.abs(d) > 1e-6) todo.push([q.x, q.y, d]);
+            if (a <= g || (settle > 0 && val > 0.002)) live.push(q);
+          }
+          this.gSrc = live;
+          for (let o = 0; o < todo.length; o += 16) {
+            const arr = new Float32Array(64), k = Math.min(16, todo.length - o);
+            for (let i = 0; i < k; i++) { const [x, y, d] = todo[o + i]; const sp = this.toSim(x, y); arr.set([sp[0], sp[1], P.radius * 1.3, d * P.amp * 0.3 * (P.gAmp ?? 1)], i * 4); }
+            webgl.draw(gl, inject, S.b, { st: S.a, imp: arr, nImp: k, shape: 0, aspect: engine.aspect, wrap: W, uScale: this.uScale, vScale: this.vScale }); S.swap();
+          }
         }
         if (this.sweeps.length) { for (const sw of this.sweeps) this.sweepAnim.push({ p: 0, s: sw.s }); this.sweeps = []; }
         for (const a of this.sweepAnim) a.p += P.waveSpeed * dt * 0.42;   // clean bottom→top rise, exits off top
@@ -249,6 +289,7 @@ registry.modules.wave = {
             swirl: P.swirl ?? 0.4, arms: Math.round(P.swirlArms ?? 5), falloff: 1.1 / (P.spread || 1.2),
             holeR: 0.03 + 0.05 * (P.spread || 1.2), frontTight: 120.0, trailFade: 6.0,
             gain: Math.max(0.3, P.gain * 0.09), sustain: P.sustain ?? 0.4, sparkle: P.sparkle ?? 0.3, intensity: P.intensity,
+            attack: P.gResp === 'glide' ? Math.max(0.01, P.gGlide ?? 0.45) : 0,
             cDeep: webgl.hexToRgb(P.colorB), cBright: webgl.hexToRgb(P.colorA), cCore: webgl.hexToRgb(P.coreColor || '#eafcff'),
           }, 'over');
           if (this.sweepAnim && this.sweepAnim.length) {

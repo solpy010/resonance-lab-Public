@@ -190,6 +190,47 @@ await step('라인: 예전 프로젝트는 예전 모양, 새 레이어는 새 �
   return ok || { a: [a.eqStyle, a.join], b: b.join, c: [c.eqStyle, c.join], fresh: fresh && fresh.params.eqStyle };
 });
 
+await step('도트·파장·면: 쓰윽 항목, 예전 도트는 타격 높이 고정', async () => {
+  const A = window.app, R = window.RL;
+  const P = A.normalize({ layers: [{ id: 'a', type: 'dot', params: {} }] });
+  const old = P.layers[0].params, fresh = R.newLayer('dot').params;
+  const has = ['dot', 'wave', 'surface'].every((t) => ['gResp', 'gGlide', 'gPattern', 'gTrigger'].every((k) => R.modules[t].schema.some((f) => f.id === k)));
+  return (old.hitYMode === 'fixed' && old.hitY === 0.3 && fresh.hitYMode === 'random' && fresh.gResp === 'impulse' && has) || { old: [old.hitYMode, old.hitY], fresh: fresh.hitYMode, has };
+});
+
+await step('도트 쓰윽: 타격마다 위↔아래로 미끄러지고 프레임마다 튀지 않음', async () => {
+  const A = window.app;
+  window.confirm = () => true; A.newProject();
+  A.project.markers = [{ t: 0.5 }, { t: 1.0 }, { t: 1.5 }];
+  A.addLayer('dot');
+  const L = A.project.layers[A.project.layers.length - 1];
+  Object.assign(L.params, { gResp: 'glide', gTrigger: 'event', hitYMode: 'fixed', hitY: 0.5, noiseAmp: 0, gGlide: 0.3, hitRadius: 0.2 });
+  L.react.faces = 'all';
+  A.engine.reset();
+  const sums = [];
+  for (let f = 1; f <= 60; f++) {
+    A.engine.stepFrame();
+    // 쓰윽 값 합계 (위 +, 아래 −)
+    const L2 = A.engine.layers.find((x) => x.id === L.id);
+    sums.push(L2.inst.glideSum ? L2.inst.glideSum() : 0);
+  }
+  const fps = A.project.fps, at = (t) => sums[Math.round(t * fps) - 1];
+  const up = at(0.95), down = at(1.45), jump = Math.max(...sums.slice(1).map((v, i) => Math.abs(v - sums[i])));
+  // 0.3초(9프레임)에 위→아래 전체를 지남 — 한 프레임에 전체 폭의 30% 넘게 바뀌면 움찔
+  return (up > 0 && down < 0 && jump < (up - down) * 0.3) || { up, down, jump };
+});
+
+await step('조명: 새 레이어는 개수 자유·빠른 조절 맨 위, 예전 조명은 면 중심', async () => {
+  const A = window.app, R = window.RL;
+  const old = A.normalize({ layers: [{ id: 'a', type: 'beam', params: { sources: 'A,C' } }] }).layers[0].params;
+  window.confirm = () => true; A.newProject(); A.addLayer('beam');
+  const L = A.project.layers[A.project.layers.length - 1];
+  L.params.count = 30; A.renderInspector(); A.engine.render();
+  const heads = [...document.querySelectorAll('#inspector h3, #inspector .grp, #inspector .group-title')].map((x) => x.textContent);
+  const firstGroup = R.modules.beam.schema[0].group;
+  return (old.placement === 'faces' && L.params.placement === 'even' && firstGroup === '빠른 조절' && document.querySelector('#inspector').textContent.includes('조명 줄 수')) || { old: old.placement, now: L.params.placement, heads };
+});
+
 await step('라인 제어점 너울: 박자마다 위·아래가 뒤집히고 그 사이는 부드럽게', async () => {
   const A = window.app;
   window.confirm = () => true; A.newProject();
